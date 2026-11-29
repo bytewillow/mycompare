@@ -41,6 +41,9 @@ type App struct {
 	// this run.
 	store *store.Store
 
+	// aboutOpen shows the About dialog.
+	aboutOpen bool
+
 	// With MYCOMPARE_DEBUG_FRAMES set, the view counts its builds and
 	// writes how many a second to stderr, with the tab shown, to find
 	// what keeps the window drawing while nothing happens.
@@ -86,22 +89,11 @@ func (a *App) view(c *ui.Context) {
 		ui.Row(c).Gap(8).PaddingX(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
 			iconButton(c, icons.Plus, "新建", "新建（Cmd/Ctrl+T）").OnClick(func() { a.tab = 0 })
-			labels := []string{"新建"}
-			for _, s := range a.sessions {
-				title := s.Title()
-				if s.Dirty() {
-					title += " •"
-				}
-				labels = append(labels, title)
-			}
-			ui.Tabs(c, &a.tab, labels...).Grow(1)
+			a.tabStrip(c)
 			iconButton(c, appearanceIcon(a.appearance), "外观",
 				"外观："+appearanceLabel(a.appearance)+"（点击切换）").
 				OnClick(a.cycleAppearance)
-			if a.tab > 0 && a.tab <= len(a.sessions) {
-				s := a.sessions[a.tab-1]
-				iconButton(c, icons.Close, "关闭", "关闭当前会话（Cmd/Ctrl+W）").OnClick(func() { a.closeSession(s) })
-			}
+			iconButton(c, icons.Info, "关于", "关于 MyCompare").OnClick(func() { a.aboutOpen = true })
 		})
 		ui.Column(c).Grow(1).Children(func() {
 			if a.tab <= 0 || a.tab > len(a.sessions) {
@@ -110,6 +102,90 @@ func (a *App) view(c *ui.Context) {
 			}
 			s := a.sessions[a.tab-1]
 			ui.Column(c.Key(s)).Fill().Children(func() { s.View(c) })
+		})
+	})
+	a.aboutDialog(c)
+}
+
+// tabStrip draws the "新建" tab and one per session as one rounded pill
+// each (label and close "x" together in the same background, as a
+// browser's tabs look), rather than two separate bordered buttons side
+// by side. The pill itself is a plain Row that answers Clicked to
+// switch to it; the close "x" inside is a small Row of its own that
+// also answers Clicked — not a full ui.Button, which would have drawn
+// its own border/background inside the pill's. A click's hit test in
+// MyGo does not reach outside the element it lands on (confirmed with
+// ui.NewTester before writing this), so a click on the inner "x" never
+// also triggers the pill's own Clicked.
+func (a *App) tabStrip(c *ui.Context) {
+	ui.ScrollHorizontal(c).Gap(4).Grow(1).Children(func() {
+		a.tabPill(c, "new", "新建", false, a.tab == 0, func() { a.tab = 0 }, nil)
+		for i, s := range a.sessions {
+			i, s := i, s
+			title := s.Title()
+			if s.Dirty() {
+				title += " •"
+			}
+			a.tabPill(c, s, title, true, a.tab == i+1, func() { a.tab = i + 1 }, func() { a.closeSession(s) })
+		}
+	})
+}
+
+// tabPill draws one tab as a single rounded, clickable pill: label (and
+// a trailing close "x" when closable) in one shared background that
+// highlights when selected, instead of a label button and a separate
+// close button that look like two distinct controls stuck together.
+func (a *App) tabPill(c *ui.Context, key any, label string, closable, selected bool, selectIt func(), closeIt func()) {
+	t := c.Theme()
+	pill := ui.Row(c.Key(key)).Gap(6).PaddingX(10).PaddingY(6).Radius(8).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
+	bg := t.Surface
+	if selected {
+		bg = t.Accent.Alpha(0.18)
+	} else if pill.Hovered() {
+		bg = t.SurfaceHover
+	}
+	pill.Background(bg)
+	if pill.Clicked() {
+		selectIt()
+	}
+	pill.Children(func() {
+		ui.Text(c, label).SingleLine().TruncateMiddle().MaxWidth(200)
+		if closable {
+			x := ui.Row(c.Key("close")).Padding(2).Radius(4).Cursor(ui.CursorPointer).
+				Label("关闭").Tooltip("关闭这个会话（Cmd/Ctrl+W）")
+			if x.Hovered() {
+				x.Background(t.Border)
+			}
+			if x.Clicked() {
+				closeIt()
+			}
+			x.Children(func() {
+				ui.Icon(c, icons.Close).FontSize(13)
+			})
+		}
+	})
+}
+
+// aboutDialog shows the application's name, version and the libraries
+// it is built on. MyGo's own about-panel role and ShowAboutPanel only
+// work on macOS, so this is a plain cross-platform dialog instead,
+// reading the name and version MyGo itself resolved from mygo.json
+// rather than repeating them as separate literals.
+func (a *App) aboutDialog(c *ui.Context) {
+	t := c.Theme()
+	ui.Modal(c, &a.aboutOpen, func() {
+		ui.Column(c).Width(380).Padding(24).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, mygo.App.Name()).FontSize(20).Bold()
+			ui.Text(c, "版本 "+mygo.App.Version()).TextColor(t.TextMuted)
+			ui.Text(c, "文本、文件夹、三方合并、十六进制、图片、表格对比工具。").
+				TextColor(t.TextMuted).TextAlign(ui.Center).FontSize(13)
+			ui.Text(c, "基于 MyGo 原生 UI（纯 Go、GPU 绘制、无 webview）构建。").
+				TextColor(t.TextMuted).TextAlign(ui.Center).FontSize(13)
+			ui.Text(c, "图标来自 Lucide。").TextColor(t.TextMuted).FontSize(12)
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				primaryIconTextButton(c, icons.Check, "好").OnClick(func() { a.aboutOpen = false })
+			})
 		})
 	})
 }
