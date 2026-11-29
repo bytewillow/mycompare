@@ -1,0 +1,5 @@
+build/
+.mygo/
+*.mycompare-tmp
+dist/
+/mycompare
