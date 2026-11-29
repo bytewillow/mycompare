@@ -19,17 +19,17 @@ import (
 type mergeSession struct {
 	app                                    *App
 	leftPath, rightPath, basePath, outPath string
-	enc                                    fileutil.Encoding
+	enc                                     fileutil.Encoding
 	leftDiff, rightDiff                    *editor.DiffState
-	out                                    *editor.State
-	result                                 merge3.Result
-	blocks                                 []merge3.Block
-	seenBuf                                *editor.Buffer
-	seenVersion                            uint64
-	topHeight, topSplit                    float32
-	loading                                bool
-	err                                    string
-	gen                                    int
+	out                                     *editor.State
+	result                                  merge3.Result
+	blocks                                  []merge3.Block
+	seenBuf                                 *editor.Buffer
+	seenVersion                             uint64
+	topHeight, topSplit                     float32
+	loading                                 bool
+	err                                     string
+	gen                                     int
 }
 
 func newMergeSession(a *App, left, right, base, out string) *mergeSession {
@@ -197,8 +197,8 @@ func (s *mergeSession) View(c *ui.Context) {
 				case s.leftPath != "" || s.rightPath != "":
 					ui.Text(c, fmt.Sprintf("自动合并 %d 处 · 冲突 %d 处", s.result.AutoMerged, s.result.Conflicts)).TextColor(t.TextMuted)
 				}
-				ui.Button(c, "重新合并").Tooltip("按三个输入文件重新自动合并（Cmd/Ctrl+R）").OnClick(s.remerge)
-				ui.PrimaryButton(c, "保存结果").Tooltip("Cmd/Ctrl+S").OnClick(s.save)
+				iconButton(c, icons.RefreshCW, "重新合并", "按三个输入文件重新自动合并（Cmd/Ctrl+R）").OnClick(s.remerge)
+				primaryIconTextButton(c, icons.Save, "保存结果").Tooltip("Cmd/Ctrl+S").OnClick(s.save)
 			})
 		})
 		if s.basePath == "" && (s.leftPath != "" || s.rightPath != "") {
@@ -248,8 +248,8 @@ func (s *mergeSession) conflictPanel(c *ui.Context) {
 			}
 			ui.Text(c, fmt.Sprintf("未解决冲突 %d 处", n)).Bold().TextColor(t.Danger)
 			ui.Row(c).Gap(4).Wrap().Children(func() {
-				ui.Button(c, "全部用左侧").OnClick(func() { s.resolveAll(merge3.TakeLeft) })
-				ui.Button(c, "全部用右侧").OnClick(func() { s.resolveAll(merge3.TakeRight) })
+				iconTextButton(c, icons.ArrowLeft, "全部用左侧").OnClick(func() { s.resolveAll(merge3.TakeLeft) })
+				iconTextButton(c, icons.ArrowRight, "全部用右侧").OnClick(func() { s.resolveAll(merge3.TakeRight) })
 			})
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
@@ -261,12 +261,12 @@ func (s *mergeSession) conflictPanel(c *ui.Context) {
 						excerpt(c, "左侧", b.Left)
 						excerpt(c, "右侧", b.Right)
 						ui.Row(c).Gap(4).Wrap().Children(func() {
-							ui.Button(c, "用左侧").OnClick(func() { s.resolve(i, merge3.TakeLeft) })
-							ui.Button(c, "用右侧").OnClick(func() { s.resolve(i, merge3.TakeRight) })
-							ui.Button(c, "左+右").OnClick(func() { s.resolve(i, merge3.LeftThenRight) })
-							ui.Button(c, "右+左").OnClick(func() { s.resolve(i, merge3.RightThenLeft) })
+							iconButton(c, icons.ArrowLeft, "用左侧", "用左侧").OnClick(func() { s.resolve(i, merge3.TakeLeft) })
+							iconButton(c, icons.ArrowRight, "用右侧", "用右侧").OnClick(func() { s.resolve(i, merge3.TakeRight) })
+							iconButton(c, icons.Combine, "左+右", "左+右：先左后右").OnClick(func() { s.resolve(i, merge3.LeftThenRight) })
+							iconButton(c, icons.Combine, "右+左", "右+左：先右后左").OnClick(func() { s.resolve(i, merge3.RightThenLeft) })
 							if b.HasBase {
-								ui.Button(c, "用基准").OnClick(func() { s.resolve(i, merge3.TakeBase) })
+								iconButton(c, icons.History, "用基准", "用基准").OnClick(func() { s.resolve(i, merge3.TakeBase) })
 							}
 						})
 					})

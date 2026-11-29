@@ -36,16 +36,16 @@ func inlineMode(name string) editor.DiffInline {
 // editable. With a rule on (ignoring spaces or case) it shows a rules
 // view of its own in place of MyGo's diff viewer, which has no rules.
 type textSession struct {
-	app                     *App
-	leftPath, rightPath     string
-	leftEnc, rightEnc       fileutil.Encoding
-	diff                    *editor.DiffState
-	inline                  string
-	settings                *ruleSettings
-	rules                   *ruleView
-	loading, binary         bool
-	err                     string
-	gen                     int
+	app                 *App
+	leftPath, rightPath string
+	leftEnc, rightEnc   fileutil.Encoding
+	diff                *editor.DiffState
+	inline              string
+	settings            *ruleSettings
+	rules               *ruleView
+	loading, binary     bool
+	err                 string
+	gen                 int
 }
 
 func newTextSession(a *App, left, right string) *textSession {
@@ -211,7 +211,7 @@ func (s *textSession) View(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Gap(8).Padding(8).AlignItems(ui.Center).Children(func() {
 			pathField(c, s.app, &s.leftPath, "左侧文件", false, s.reload)
-			ui.Button(c, "⇄").Tooltip("交换左右").OnClick(s.swap)
+			iconButton(c, icons.Swap, "交换左右", "交换左右").OnClick(s.swap)
 			pathField(c, s.app, &s.rightPath, "右侧文件（可编辑）", false, s.reload)
 		})
 		toolbar(c, func() {
@@ -269,13 +269,13 @@ func (s *textSession) View(c *ui.Context) {
 			if inside {
 				prev = i - 1
 			}
-			ui.Button(c, "↑").Tooltip("上一处差异").Disabled(prev < 0).OnClick(func() { goTo(prev) })
-			ui.Button(c, "↓").Tooltip("下一处差异").Disabled(i+1 >= hunks).OnClick(func() { goTo(i + 1) })
+			iconButton(c, icons.ChevronUp, "上一处差异", "上一处差异").Disabled(prev < 0).OnClick(func() { goTo(prev) })
+			iconButton(c, icons.ChevronDown, "下一处差异", "下一处差异").Disabled(i+1 >= hunks).OnClick(func() { goTo(i + 1) })
 			ui.Text(c, fmt.Sprintf("+%d  −%d", added, deleted)).TextColor(t.TextMuted)
 			ui.Text(c, string(s.rightEnc)).TextColor(t.TextMuted).Tooltip("右侧文件的编码，保存时沿用")
-			ui.Button(c, "导出报告").Tooltip("按当前规则导出 HTML 对比报告").OnClick(s.exportReport)
-			ui.Button(c, "重新加载").Tooltip("Cmd/Ctrl+R").OnClick(s.reload)
-			ui.PrimaryButton(c, "保存右侧").Tooltip("Cmd/Ctrl+S").Disabled(!s.Dirty()).OnClick(s.save)
+			iconButton(c, icons.FileOutput, "导出报告", "按当前规则导出 HTML 对比报告").OnClick(s.exportReport)
+			iconButton(c, icons.RefreshCW, "重新加载", "重新加载（Cmd/Ctrl+R）").OnClick(s.reload)
+			primaryIconTextButton(c, icons.Save, "保存右侧").Tooltip("Cmd/Ctrl+S").Disabled(!s.Dirty()).OnClick(s.save)
 		})
 		if s.binary {
 			banner(c, "其中有二进制文件，文本对比不适用。", t.Warning, "改用十六进制对比", func() {

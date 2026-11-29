@@ -25,6 +25,7 @@ func main() {
 		} else {
 			log.Println("mycompare: no user data directory, sessions and recents will not be saved:", err)
 		}
+		app.restoreAppearance()
 		app.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "MyCompare",
 			Width:     1280,

@@ -131,7 +131,7 @@ func (s *imageSession) View(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Gap(8).Padding(8).AlignItems(ui.Center).Children(func() {
 			pathField(c, s.app, &s.leftPath, "左侧图片", false, s.reload)
-			ui.Button(c, "⇄").Tooltip("交换左右").OnClick(s.swap)
+			iconButton(c, icons.Swap, "交换左右", "交换左右").OnClick(s.swap)
 			pathField(c, s.app, &s.rightPath, "右侧图片", false, s.reload)
 		})
 		toolbar(c, func() {
@@ -147,7 +147,7 @@ func (s *imageSession) View(c *ui.Context) {
 			case s.diffImg != nil:
 				ui.Text(c, fmt.Sprintf("像素差异 %.2f%%", s.diffPercent)).TextColor(t.TextMuted)
 			}
-			ui.Button(c, "重新加载").Tooltip("Cmd/Ctrl+R").OnClick(s.reload)
+			iconButton(c, icons.RefreshCW, "重新加载", "重新加载（Cmd/Ctrl+R）").OnClick(s.reload)
 		})
 		if s.err != "" {
 			banner(c, s.err, t.Danger, "", nil)

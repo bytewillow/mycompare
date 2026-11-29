@@ -33,7 +33,7 @@ type folderSession struct {
 	expandArchives      bool    // browse .zip/.tar.gz/.tgz files as folders
 	settings            *ruleSettings
 	filter              int
-	search              string
+	search               string
 
 	res      *dircmp.Result
 	visible  map[string]bool
@@ -559,7 +559,7 @@ func (s *folderSession) View(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Gap(8).Padding(8).AlignItems(ui.Center).Children(func() {
 			pathField(c, s.app, &s.leftPath, "左侧文件夹", true, s.rescan)
-			ui.Button(c, "⇄").Tooltip("交换左右").OnClick(func() {
+			iconButton(c, icons.Swap, "交换左右", "交换左右").OnClick(func() {
 				s.leftPath, s.rightPath = s.rightPath, s.leftPath
 				s.rescan()
 			})
@@ -588,7 +588,7 @@ func (s *folderSession) View(c *ui.Context) {
 				s.rescan()
 			}
 			ui.Spacer(c)
-			ui.Button(c, "重新扫描").Tooltip("Cmd/Ctrl+R").OnClick(s.rescan)
+			iconButton(c, icons.RefreshCW, "重新扫描", "重新扫描（Cmd/Ctrl+R）").OnClick(s.rescan)
 		})
 		toolbar(c, func() {
 			if ui.SearchField(c.Key("folder-search"), &s.search).Placeholder("按文件名搜索（支持 * ?）").Width(220).Changed() {
@@ -602,8 +602,8 @@ func (s *folderSession) View(c *ui.Context) {
 			}
 			ui.Spacer(c)
 			noRes := s.res == nil
-			ui.Button(c, "全部展开").Disabled(noRes).OnClick(s.expandAll)
-			ui.Button(c, "全部折叠").Disabled(noRes).OnClick(func() { s.outline.Open.Clear() })
+			iconButton(c, icons.ChevronsDown, "全部展开", "全部展开").Disabled(noRes).OnClick(s.expandAll)
+			iconButton(c, icons.ChevronsUp, "全部折叠", "全部折叠").Disabled(noRes).OnClick(func() { s.outline.Open.Clear() })
 			ui.MenuButton(c, "导出报告", func(m *ui.Menu) {
 				if m.Item("只列出差异").Disabled(noRes).Chosen() {
 					s.reportAll = false
@@ -614,7 +614,7 @@ func (s *folderSession) View(c *ui.Context) {
 					s.exportReport()
 				}
 			})
-			ui.PrimaryButton(c, "同步…").Disabled(noRes || s.running || s.scanning).OnClick(func() { s.syncOpen = true })
+			primaryIconTextButton(c, icons.FolderSync, "同步…").Disabled(noRes || s.running || s.scanning).OnClick(func() { s.syncOpen = true })
 		})
 		if s.res != nil && s.chosen.Len() > 0 {
 			s.batchBar(c)
@@ -643,7 +643,7 @@ func (s *folderSession) View(c *ui.Context) {
 			ui.Row(c).Gap(8).PaddingX(12).PaddingY(6).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
 				ui.Text(c, s.progressText()).TextColor(t.TextMuted).Grow(1)
-				ui.Button(c, "停止").OnClick(s.stop)
+				iconButton(c, icons.SquareX, "停止", "停止").OnClick(s.stop)
 			})
 			// The elapsed time ticks once a second, no faster.
 			c.After(time.Second)
@@ -683,12 +683,12 @@ func (s *folderSession) batchBar(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Gap(6).PaddingX(10).PaddingY(4).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).Children(func() {
 		ui.Text(c, fmt.Sprintf("已选中 %d 项", s.chosen.Len())).Bold()
-		ui.Button(c, "复制到右侧 →").OnClick(func() { s.batch(dircmp.CopyToRight) })
-		ui.Button(c, "← 复制到左侧").OnClick(func() { s.batch(dircmp.CopyToLeft) })
-		ui.Button(c, "删除左侧").OnClick(func() { s.batch(dircmp.DeleteLeft) })
-		ui.Button(c, "删除右侧").OnClick(func() { s.batch(dircmp.DeleteRight) })
+		iconTextButton(c, icons.ArrowRight, "复制到右侧").OnClick(func() { s.batch(dircmp.CopyToRight) })
+		iconTextButton(c, icons.ArrowLeft, "复制到左侧").OnClick(func() { s.batch(dircmp.CopyToLeft) })
+		iconTextButton(c, icons.Trash, "删除左侧").OnClick(func() { s.batch(dircmp.DeleteLeft) })
+		iconTextButton(c, icons.Trash, "删除右侧").OnClick(func() { s.batch(dircmp.DeleteRight) })
 		ui.Spacer(c)
-		ui.Button(c, "取消选择").OnClick(func() { s.chosen.Clear() })
+		iconButton(c, icons.SquareX, "取消选择", "取消选择").OnClick(func() { s.chosen.Clear() })
 	})
 }
 
@@ -829,7 +829,7 @@ func (s *folderSession) syncDialog(c *ui.Context) {
 			})
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 				ui.Button(c, "取消").OnClick(func() { s.syncOpen = false })
-				ui.PrimaryButton(c, "预览操作").OnClick(func() {
+				primaryIconTextButton(c, icons.Eye, "预览操作").OnClick(func() {
 					mode := dircmp.UpdateRight
 					for i, name := range dircmp.SyncModeNames {
 						if name == s.syncMode {
@@ -895,7 +895,7 @@ func (s *folderSession) planDialog(c *ui.Context) {
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 				ui.Button(c, "关闭").Disabled(s.running).OnClick(func() { s.planOpen = false })
-				ui.PrimaryButton(c, "执行").Disabled(s.running || len(s.plan) == 0 || len(s.errs) > 0).OnClick(s.execute)
+				primaryIconTextButton(c, icons.Play, "执行").Disabled(s.running || len(s.plan) == 0 || len(s.errs) > 0).OnClick(s.execute)
 			})
 		})
 	})

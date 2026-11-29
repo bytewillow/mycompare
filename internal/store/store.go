@@ -22,14 +22,14 @@ type TabState struct {
 	Out   string `json:"out,omitempty"`  // merge
 	// ModeIndex is folder's compareModes index: 0 quick, 1 size, 2
 	// content. An index a future version drops falls back to 0.
-	ModeIndex int         `json:"mode,omitempty"`
-	Exclude   string      `json:"exclude,omitempty"`
-	Tolerance float64     `json:"tolerance,omitempty"`
-	Rules     rules.Rules `json:"rules,omitempty"`
-	Filters   string      `json:"filters,omitempty"`
-	Replace   string      `json:"replace,omitempty"`
-	ReportAll bool        `json:"reportAll,omitempty"`
-	ExpandArchives bool   `json:"expandArchives,omitempty"`
+	ModeIndex      int         `json:"mode,omitempty"`
+	Exclude        string      `json:"exclude,omitempty"`
+	Tolerance      float64     `json:"tolerance,omitempty"`
+	Rules          rules.Rules `json:"rules,omitempty"`
+	Filters        string      `json:"filters,omitempty"`
+	Replace        string      `json:"replace,omitempty"`
+	ReportAll      bool        `json:"reportAll,omitempty"`
+	ExpandArchives bool        `json:"expandArchives,omitempty"`
 }
 
 // State is a window's tabs, saved when the app quits and restored when it
@@ -82,6 +82,8 @@ type Data struct {
 	Session  State     `json:"session"`
 	Recents  []Recent  `json:"recents,omitempty"`
 	RuleSets []RuleSet `json:"ruleSets,omitempty"`
+	// Appearance is a mygo.ThemeSource value: "system", "light" or "dark".
+	Appearance string `json:"appearance,omitempty"`
 }
 
 // Store reads and writes Data as one JSON file.

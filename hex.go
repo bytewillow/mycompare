@@ -111,7 +111,7 @@ func (s *hexSession) View(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Gap(8).Padding(8).AlignItems(ui.Center).Children(func() {
 			pathField(c, s.app, &s.leftPath, "左侧文件", false, s.reload)
-			ui.Button(c, "⇄").Tooltip("交换左右").OnClick(func() {
+			iconButton(c, icons.Swap, "交换左右", "交换左右").OnClick(func() {
 				s.leftPath, s.rightPath = s.rightPath, s.leftPath
 				s.reload()
 			})
@@ -133,9 +133,9 @@ func (s *hexSession) View(c *ui.Context) {
 			}
 			ui.Spacer(c)
 			none := len(s.sum.DiffRows) == 0
-			ui.Button(c, "↑ 上一处").Disabled(none).OnClick(func() { s.jump(-1) })
-			ui.Button(c, "↓ 下一处").Disabled(none).OnClick(func() { s.jump(1) })
-			ui.Button(c, "重新加载").OnClick(s.reload)
+			iconButton(c, icons.ChevronUp, "上一处差异", "上一处差异").Disabled(none).OnClick(func() { s.jump(-1) })
+			iconButton(c, icons.ChevronDown, "下一处差异", "下一处差异").Disabled(none).OnClick(func() { s.jump(1) })
+			iconButton(c, icons.RefreshCW, "重新加载", "重新加载（Cmd/Ctrl+R）").OnClick(s.reload)
 		})
 		if s.err != "" {
 			banner(c, s.err, t.Danger, "", nil)

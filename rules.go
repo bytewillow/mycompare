@@ -183,7 +183,7 @@ func (v *ruleView) header(c *ui.Context, h int) {
 		Background(bg).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
 		ui.Text(c, fmt.Sprintf("差异 %d / %d", h+1, len(v.hunks))).FontSize(12).TextColor(t.TextMuted)
 		ui.Spacer(c)
-		ui.Button(c, "用左侧覆盖右侧").Tooltip("把右侧的这一块换成左侧的内容，之后可以保存").
+		iconTextButton(c, icons.ArrowLeft, "用左侧覆盖右侧").Tooltip("把右侧的这一块换成左侧的内容，之后可以保存").
 			OnClick(func() { v.copyToRight(h) })
 	})
 }

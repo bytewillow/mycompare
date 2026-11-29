@@ -94,7 +94,7 @@ func (s *ruleSettings) toolbar(c *ui.Context, changed func()) {
 	if more > 0 {
 		label = "更多规则（" + itoa(more) + "）…"
 	}
-	ui.Button(c, label).OnClick(s.edit)
+	iconTextButton(c, icons.Settings2, label).OnClick(s.edit)
 	if s.err != "" {
 		ui.Text(c, s.err).TextColor(t.Danger)
 	}
@@ -128,12 +128,12 @@ func (s *ruleSettings) dialog(c *ui.Context, changed func()) {
 			}
 			s.ruleSetPicker(c)
 			ui.Row(c).Gap(8).Children(func() {
-				ui.Button(c, "全部清除").OnClick(func() {
+				iconTextButton(c, icons.Trash, "全部清除").OnClick(func() {
 					s.draft, s.draftFilters, s.draftRe = rules.Rules{}, "", ""
 				})
 				ui.Spacer(c)
 				ui.Button(c, "取消").OnClick(func() { s.open = false })
-				ui.PrimaryButton(c, "应用").OnClick(func() {
+				primaryIconTextButton(c, icons.Check, "应用").OnClick(func() {
 					if err := s.apply(s.draft, s.draftFilters, s.draftRe); err != nil {
 						s.draftErr = err.Error()
 						return
@@ -164,10 +164,10 @@ func (s *ruleSettings) ruleSetPicker(c *ui.Context) {
 				rs := rs
 				ui.Row(c.Key(rs.Name)).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, rs.Name).Grow(1)
-					ui.Button(c, "加载").OnClick(func() {
+					iconButton(c, icons.Download, "加载", "加载此规则组合").OnClick(func() {
 						s.draft, s.draftFilters, s.draftRe = rs.Rules, rs.Filters, rs.Replace
 					})
-					ui.Button(c, "删除").OnClick(func() {
+					iconButton(c, icons.Trash, "删除", "删除此规则组合").OnClick(func() {
 						s.store.DeleteRuleSet(rs.Name)
 						_ = s.store.Save()
 					})
@@ -176,7 +176,7 @@ func (s *ruleSettings) ruleSetPicker(c *ui.Context) {
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.TextInput(c, &s.saveAsName).Placeholder("组合名称").Grow(1)
-			ui.Button(c, "保存当前为组合").Disabled(strings.TrimSpace(s.saveAsName) == "").OnClick(func() {
+			iconTextButton(c, icons.Save, "保存当前为组合").Disabled(strings.TrimSpace(s.saveAsName) == "").OnClick(func() {
 				name := strings.TrimSpace(s.saveAsName)
 				s.store.SaveRuleSet(store.RuleSet{Name: name, Rules: s.draft, Filters: s.draftFilters, Replace: s.draftRe})
 				_ = s.store.Save()

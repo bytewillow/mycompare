@@ -18,12 +18,41 @@ func pathField(c *ui.Context, a *App, value *string, placeholder string, dir boo
 			*value = files[0]
 			done()
 		}
-		ui.Button(c, "浏览…").OnClick(func() {
+		iconButton(c, icons.Browse, "浏览", "浏览…").OnClick(func() {
 			a.browse(placeholder, dir, *value, func(p string) {
 				*value = p
 				done()
 			})
 		})
+	})
+}
+
+// iconButton is a toolbar-style button showing only an icon: label names
+// it for assistive technology (screen readers never see a bare icon),
+// tooltip is the hover hint shown to everyone else. Both are required so
+// an icon-only control never loses its meaning.
+func iconButton(c *ui.Context, icon *ui.SVG, label, tooltip string) ui.Element {
+	return ui.Button(c, "").Label(label).Tooltip(tooltip).Children(func() {
+		ui.Icon(c, icon)
+	})
+}
+
+// iconTextButton is a button with an icon before its label, for an
+// action important enough to keep its word (Save, Sync…) rather than
+// relying on an icon alone.
+func iconTextButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
+	return ui.Button(c, "").Children(func() {
+		ui.Icon(c, icon)
+		ui.Text(c, label).SingleLine()
+	})
+}
+
+// primaryIconTextButton is iconTextButton in the accent color, for a
+// view's main action.
+func primaryIconTextButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
+	return ui.PrimaryButton(c, "").Children(func() {
+		ui.Icon(c, icon)
+		ui.Text(c, label).SingleLine()
 	})
 }
 

@@ -33,6 +33,9 @@ type App struct {
 	tab      int // 0 is the start page, i the session i-1
 	toasts   []string
 
+	// appearance is the light/dark/system mode currently applied.
+	appearance mygo.ThemeSource
+
 	// store is nil when the platform gave no writable per-user
 	// directory: sessions, recents and rule sets then live only for
 	// this run.
@@ -82,7 +85,8 @@ func (a *App) view(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Gap(8).PaddingX(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			labels := []string{"＋ 新建"}
+			iconButton(c, icons.Plus, "新建", "新建（Cmd/Ctrl+T）").OnClick(func() { a.tab = 0 })
+			labels := []string{"新建"}
 			for _, s := range a.sessions {
 				title := s.Title()
 				if s.Dirty() {
@@ -91,9 +95,12 @@ func (a *App) view(c *ui.Context) {
 				labels = append(labels, title)
 			}
 			ui.Tabs(c, &a.tab, labels...).Grow(1)
+			iconButton(c, appearanceIcon(a.appearance), "外观",
+				"外观："+appearanceLabel(a.appearance)+"（点击切换）").
+				OnClick(a.cycleAppearance)
 			if a.tab > 0 && a.tab <= len(a.sessions) {
 				s := a.sessions[a.tab-1]
-				ui.Button(c, "关闭").Tooltip("关闭当前会话（Cmd/Ctrl+W）").OnClick(func() { a.closeSession(s) })
+				iconButton(c, icons.Close, "关闭", "关闭当前会话（Cmd/Ctrl+W）").OnClick(func() { a.closeSession(s) })
 			}
 		})
 		ui.Column(c).Grow(1).Children(func() {
@@ -117,13 +124,13 @@ func (a *App) home(c *ui.Context) {
 		ui.Text(c, "MyCompare").FontSize(30).Bold()
 		ui.Text(c, "选择对比方式，或者直接把两个文件 / 文件夹拖进窗口").TextColor(t.TextMuted)
 		ui.Row(c).Gap(16).Wrap().Justify(ui.Center).MaxWidth(1060).Children(func() {
-			card(c, "文本对比", "左右并排逐行对比，行内单词级高亮；右侧可直接编辑、逐块还原并保存。",
+			card(c, icons.FileText, "文本对比", "左右并排逐行对比，行内单词级高亮；右侧可直接编辑、逐块还原并保存。",
 				func() { a.add(newTextSession(a, "", "")) })
-			card(c, "文件夹对比", "递归扫描两个文件夹，标出相同、不同、仅一侧存在的文件，可按规则同步。",
+			card(c, icons.Folders, "文件夹对比", "递归扫描两个文件夹，标出相同、不同、仅一侧存在的文件，可按规则同步。",
 				func() { a.add(newFolderSession(a, "", "")) })
-			card(c, "三方合并", "以共同祖先为基准自动合并两边的修改，冲突逐个选择左 / 右 / 都要。",
+			card(c, icons.GitMerge, "三方合并", "以共同祖先为基准自动合并两边的修改，冲突逐个选择左 / 右 / 都要。",
 				func() { a.add(newMergeSession(a, "", "", "", "")) })
-			card(c, "十六进制对比", "逐字节对比二进制文件，高亮不同的字节，快速跳到下一处差异。",
+			card(c, icons.Binary, "十六进制对比", "逐字节对比二进制文件，高亮不同的字节，快速跳到下一处差异。",
 				func() { a.add(newHexSession(a, "", "")) })
 		})
 		ui.Text(c, "Cmd/Ctrl+T 新建 · Cmd/Ctrl+W 关闭 · Cmd/Ctrl+S 保存 · Cmd/Ctrl+R 重新加载").
@@ -140,7 +147,10 @@ func (a *App) recentList(c *ui.Context) {
 		return
 	}
 	ui.Column(c).Width(560).Gap(6).Children(func() {
-		ui.Text(c, "最近打开").Bold().TextColor(t.TextMuted)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icons.History).TextColor(t.TextMuted)
+			ui.Text(c, "最近打开").Bold().TextColor(t.TextMuted)
+		})
 		for i, r := range a.store.Data.Recents {
 			if i >= 8 {
 				break
@@ -164,9 +174,9 @@ func (a *App) recentList(c *ui.Context) {
 	})
 }
 
-func card(c *ui.Context, title, desc string, open func()) {
+func card(c *ui.Context, icon *ui.SVG, title, desc string, open func()) {
 	t := c.Theme()
-	box := ui.Column(c).Width(240).Padding(20).Gap(8).Radius(12).
+	box := ui.Column(c).Width(240).Padding(20).Gap(10).Radius(12).
 		Border(1, t.Border).Background(t.Surface).Cursor(ui.CursorPointer).Label(title)
 	if box.Hovered() {
 		box.Background(t.SurfaceHover)
@@ -175,7 +185,10 @@ func card(c *ui.Context, title, desc string, open func()) {
 		open()
 	}
 	box.Children(func() {
-		ui.Text(c, title).FontSize(17).Bold()
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon).FontSize(22).TextColor(t.Accent)
+			ui.Text(c, title).FontSize(17).Bold()
+		})
 		ui.Text(c, desc).TextColor(t.TextMuted)
 	})
 }
