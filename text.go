@@ -36,16 +36,17 @@ func inlineMode(name string) editor.DiffInline {
 // editable. With a rule on (ignoring spaces or case) it shows a rules
 // view of its own in place of MyGo's diff viewer, which has no rules.
 type textSession struct {
-	app                 *App
-	leftPath, rightPath string
-	leftEnc, rightEnc   fileutil.Encoding
-	diff                *editor.DiffState
-	inline              string
-	settings            *ruleSettings
-	rules               *ruleView
-	loading, binary     bool
-	err                 string
-	gen                 int
+	app                     *App
+	leftPath, rightPath     string
+	leftEnc, rightEnc       fileutil.Encoding
+	diff                    *editor.DiffState
+	inline                  string
+	lineDetail              *lineDetailPanel
+	settings                *ruleSettings
+	rules                   *ruleView
+	loading, binary         bool
+	err                     string
+	gen                     int
 }
 
 func newTextSession(a *App, left, right string) *textSession {
@@ -74,11 +75,13 @@ func (s *textSession) State() store.TabState {
 func (s *textSession) newDiff(old, nw *editor.Buffer) *editor.DiffState {
 	d := &editor.DiffState{
 		Old: old, New: nw,
-		Editable:       true,
-		HunkActions:    true,
-		ScrollPastEnd:  true,
-		KeepScrollbars: true,
-		Inline:         inlineMode(s.inline),
+		Editable:        true,
+		HunkActions:     true,
+		ScrollPastEnd:   true,
+		KeepScrollbars:  true,
+		Inline:          inlineMode(s.inline),
+		LineSelection:   true,
+		OnLineSelection: s.openLineDetail,
 	}
 	if p := s.diff; p != nil {
 		d.Layout, d.SplitPercent, d.Wrap, d.ExpandUnchanged = p.Layout, p.SplitPercent, p.Wrap, p.ExpandUnchanged
@@ -152,6 +155,7 @@ func (s *textSession) reload() {
 			s.diff = s.newDiff(old, nw)
 		})
 	}()
+	s.lineDetail = nil
 }
 
 func (s *textSession) swap() {
@@ -290,6 +294,9 @@ func (s *textSession) View(c *ui.Context) {
 				t.Accent, "清除规则", func() { _ = s.settings.apply(rules.Rules{}, "", "") })
 			s.rules.view(c, d.Layout == editor.DiffSplit).Grow(1).FillWidth()
 		} else {
+			if s.lineDetail != nil {
+				s.lineDetail.view(c, s)
+			}
 			editor.DiffView(c, d).Grow(1).FillWidth()
 		}
 	})

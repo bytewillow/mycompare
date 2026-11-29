@@ -44,7 +44,8 @@ type folderSession struct {
 	err      string
 	gen      int
 
-	outline  ui.OutlineState[string]
+	outline      ui.OutlineState[string] // left tree: also the shared source of truth for Open/Generation
+	rightOutline ui.OutlineState[string] // right tree: Open/Generation mirrored from outline before each frame
 	selected int
 	chosen   ui.Selection[string] // rows chosen for batch actions
 	sort     ui.SortOrder
@@ -695,14 +696,19 @@ func (s *folderSession) batchBar(c *ui.Context) {
 func (s *folderSession) table(c *ui.Context) {
 	t := c.Theme()
 	res := s.res
-	cols := []ui.TableColumn{
+	s.syncRightOutline()
+
+	leftCols := []ui.TableColumn{
 		{Title: "名称", ID: "name", MinWidth: 200, Sortable: true},
-		{Title: "左侧大小", ID: "lsize", Width: 90, Align: ui.End, Sortable: true},
-		{Title: "左侧修改时间", ID: "ltime", Width: 150, Sortable: true},
-		{Title: "状态", ID: "status", Width: 86, Align: ui.Center, Sortable: true},
-		{Title: "右侧大小", ID: "rsize", Width: 90, Align: ui.End, Sortable: true},
-		{Title: "右侧修改时间", ID: "rtime", Width: 150, Sortable: true},
+		{Title: "大小", ID: "lsize", Width: 90, Align: ui.End, Sortable: true},
+		{Title: "修改时间", ID: "ltime", Width: 150, Sortable: true},
 	}
+	rightCols := []ui.TableColumn{
+		{Title: "名称", ID: "name", MinWidth: 200, Sortable: true},
+		{Title: "大小", ID: "rsize", Width: 90, Align: ui.End, Sortable: true},
+		{Title: "修改时间", ID: "rtime", Width: 150, Sortable: true},
+	}
+
 	sorted := s.sort
 	s.outline.List.Selected = &s.selected
 	s.outline.List.Selection = &s.chosen
@@ -714,56 +720,132 @@ func (s *folderSession) table(c *ui.Context) {
 		return ""
 	}
 	s.outline.List.CellMenu = func(m *ui.Menu, row, col int) { s.rowMenu(m, s.outline.Item(row)) }
-
-	tbl := ui.OutlineTable(c, &s.outline, cols, s.children(""), s.children, func(rel string, col int) {
-		n := res.Nodes[rel]
-		if n == nil {
-			return
+	s.rightOutline.List.Selected = &s.selected
+	s.rightOutline.List.Selection = &s.chosen
+	s.rightOutline.List.Sort = &s.sort
+	s.rightOutline.List.Label = func(row int) string {
+		if n := res.Nodes[s.rightOutline.Item(row)]; n != nil {
+			return n.Name
 		}
-		color := statusColor(t, n)
-		timeColor := func(left bool) ui.Color {
-			if n.Status != dircmp.Different || n.IsDir || n.Newer == 0 {
-				return t.TextMuted
-			}
-			if (n.Newer < 0) == left {
-				return t.Danger // the newer side
-			}
+		return ""
+	}
+	s.rightOutline.List.CellMenu = func(m *ui.Menu, row, col int) { s.rowMenu(m, s.rightOutline.Item(row)) }
+
+	timeColorFor := func(n *dircmp.Node, left bool) ui.Color {
+		if n.Status != dircmp.Different || n.IsDir || n.Newer == 0 {
 			return t.TextMuted
 		}
-		switch col {
-		case 0:
-			name := n.Name
-			archiveHere := (n.Left != nil && n.Left.Archive) || (n.Right != nil && n.Right.Archive)
-			if archiveHere {
-				name = "📦 " + name
-			}
-			if n.IsDir {
-				name += "/"
-			}
-			txt := ui.Text(c, name).TextColor(color).SingleLine().TruncateMiddle()
-			if archiveHere {
-				txt.Tooltip("压缩包，当文件夹浏览和对比；只读，不支持同步或删除内部文件")
-			} else if n.Err != "" {
-				txt.Tooltip(n.Err)
-			}
-		case 1:
-			ui.Text(c, sizeText(n, n.Left)).TextColor(color).SingleLine()
-		case 2:
-			ui.Text(c, timeText(n.Left)).TextColor(timeColor(true)).SingleLine()
-		case 3:
-			ui.Text(c, statusText(n)).TextColor(color).SingleLine()
-		case 4:
-			ui.Text(c, sizeText(n, n.Right)).TextColor(color).SingleLine()
-		case 5:
-			ui.Text(c, timeText(n.Right)).TextColor(timeColor(false)).SingleLine()
+		if (n.Newer < 0) == left {
+			return t.Danger // the newer side
 		}
-	}).Grow(1)
+		return t.TextMuted
+	}
+
+	var leftSubmitted, rightSubmitted bool
+	ui.Row(c).Grow(1).Gap(1).Children(func() {
+		ui.Column(c.Key("left-tree")).Grow(1).FillHeight().Children(func() {
+			leftSubmitted = ui.OutlineTable(c, &s.outline, leftCols, s.children(""), s.children, func(rel string, col int) {
+				n := res.Nodes[rel]
+				if n == nil {
+					return
+				}
+				color := statusColor(t, n)
+				switch col {
+				case 0:
+					nodeNameCell(c, n, color, true)
+				case 1:
+					ui.Text(c, sizeText(n, n.Left)).TextColor(color).SingleLine()
+				case 2:
+					ui.Text(c, timeText(n.Left)).TextColor(timeColorFor(n, true)).SingleLine()
+				}
+			}).Grow(1).Submitted()
+		})
+		ui.Box(c).Width(1).FillHeight().Background(t.Border)
+		ui.Column(c.Key("right-tree")).Grow(1).FillHeight().Children(func() {
+			rightSubmitted = ui.OutlineTable(c, &s.rightOutline, rightCols, s.children(""), s.children, func(rel string, col int) {
+				n := res.Nodes[rel]
+				if n == nil {
+					return
+				}
+				color := statusColor(t, n)
+				switch col {
+				case 0:
+					nodeNameCell(c, n, color, false)
+				case 1:
+					ui.Text(c, sizeText(n, n.Right)).TextColor(color).SingleLine()
+				case 2:
+					ui.Text(c, timeText(n.Right)).TextColor(timeColorFor(n, false)).SingleLine()
+				}
+			}).Grow(1).Submitted()
+		})
+	})
+
 	if s.sort != sorted {
 		s.outline.Generation++ // the children come in another order
+		s.rightOutline.Generation++
 	}
-	if tbl.Submitted() && s.selected >= 0 {
+	if (leftSubmitted || rightSubmitted) && s.selected >= 0 {
 		s.open(s.outline.Item(s.selected))
 	}
+}
+
+// nodeNameCell renders a tree's name cell: the archive marker and the
+// directory slash as before, a tooltip for a problem reading the file,
+// and a parenthesized name (instead of a blank row) where this side has
+// no entry for it, so a left-only or right-only file still shows where
+// it would sit in the other tree's order without claiming the other
+// side also has it.
+func nodeNameCell(c *ui.Context, n *dircmp.Node, color ui.Color, left bool) {
+	name := n.Name
+	archiveHere := (n.Left != nil && n.Left.Archive) || (n.Right != nil && n.Right.Archive)
+	if archiveHere {
+		name = "📦 " + name
+	}
+	if n.IsDir {
+		name += "/"
+	}
+	present := n.Left != nil
+	if !left {
+		present = n.Right != nil
+	}
+	if !present && !n.IsDir {
+		name = "（" + name + "）"
+	}
+	txt := ui.Text(c, name).TextColor(color).SingleLine().TruncateMiddle()
+	switch {
+	case archiveHere:
+		txt.Tooltip("压缩包，当文件夹浏览和对比；只读，不支持同步或删除内部文件")
+	case n.Err != "":
+		txt.Tooltip(n.Err)
+	case !present && !n.IsDir:
+		txt.Tooltip("这一侧没有这个文件")
+	}
+}
+
+// syncRightOutline mirrors the left tree's open folders and generation
+// onto the right tree before either renders, so both show the same rows
+// in the same order. The two trees are otherwise fully independent
+// ui.OutlineState values — MyGo panics if one state is given to two
+// Lists/Tables in the same frame — but they must agree on which folders
+// are expanded for a side-by-side comparison to line up at all.
+func (s *folderSession) syncRightOutline() {
+	if s.rightOutline.Open.Len() == s.outline.Open.Len() {
+		same := true
+		for rel := range s.outline.Open.All() {
+			if !s.rightOutline.Open.Has(rel) {
+				same = false
+				break
+			}
+		}
+		if same {
+			return
+		}
+	}
+	s.rightOutline.Open.Clear()
+	for rel := range s.outline.Open.All() {
+		s.rightOutline.Open.Add(rel)
+	}
+	s.rightOutline.Generation = s.outline.Generation
 }
 
 func (s *folderSession) rowMenu(m *ui.Menu, rel string) {
