@@ -117,6 +117,23 @@ internal/
 examples/          用来试用的示例文件
 ```
 
+## 发布新版本
+
+把 `mygo.json` 的 `version` 改成新版本号，提交，再打一个加 `v` 前缀、和这个版本号一致的 tag 并推送：
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+`.github/workflows/release.yml` 会被触发：先检查 tag 和 `mygo.json` 的 `version` 是否一致（不一致就直接失败，不会发布错误的版本），再在两个 Ubuntu 运行器上分别构建 Linux 和 Windows（MyGo 不需要 cgo，所以 Windows 的 `.exe` 和安装程序也能在 Linux 运行器上交叉编译出来，不需要 Windows 运行器），最后把两边的产物（Linux 的 `.tar.gz`/`.deb`/`.rpm`，Windows 的可执行文件和 NSIS 安装程序）一起发布成一个 GitHub Release。
+
+**在 InstaBox 沙盒里真实验证过** `go tool mygo build -platform "windows/amd64"` 能在装了 `nsis` 包的 Linux 机器上成功交叉编译并打出 Windows 安装程序（之前只验证过 Linux，这是第一次确认 Windows 产物真的能做出来，不是照着文档假设）；也验证过 `actions/download-artifact` 下载后的目录结构、`gh release create` 用到的 glob 能正确只选中要发布的几个归档文件，不会带上 `.mygo-files`、图标等不该发布的内部文件。
+
+已知限制：
+- **不签名**：Windows 的 `.exe` 没有代码签名，SmartScreen 会警告；这次没有做 macOS 构建（如果以后要加，需要 macOS 运行器，而且没有 Apple 开发者证书的话应用会被 Gatekeeper 挡住，用户要自己右键打开）。
+- 只构建了 `amd64`：如果以后要加 `arm64`，Windows 和 Linux 平台各自的产物文件名在不同架构间会一样（比如两个架构的 `MyCompare.exe` 文件名相同），会在同一个 Release 里互相覆盖，需要在上传前按架构重命名文件或者放进不同的子目录。
+
 ## 已知限制 / 下一步
 
 - **这次的图标化 + 外观切换**：在 InstaBox 沙盒里编译验证过（`go vet`、`go test ./...`、`go build .`、`go tool mygo build` 全部通过），并实际打包运行、用 Xvfb 截图确认了浅色和深色两种外观下的真实渲染（背景、工具栏、输入框的配色，以及外观按钮本身的图标会跟着切换成太阳/月亮）。外观切换本身的逻辑（三态循环顺序、存盘、重启后恢复）用单元测试覆盖；点击那一下调用的是 `mygo.Theme.SetSource`，这是需要应用真实运行循环撑着的桌面服务，在无窗口的 `ui.NewTester` 里调用会一直卡住（这是该服务本身的限制，和对话框、剪贴板一样），所以这部分改成了手动构建+真机截图验证，而不是硬要塞进 headless 测试。验证过程中也踩了一个坑：MyGo 的 dev 运行（`go run .`）和打包后的正式程序（`go tool mygo build` 产物）各自的用户数据目录大小写不同（`mycompare` vs `MyCompare`），排查深色模式截图"看起来没切换"时发现的，记录在这里避免以后重复踩。
