@@ -184,3 +184,24 @@ func checkFile(t *testing.T, path, want string) {
 		t.Errorf("%s = %q, want %q", path, got, want)
 	}
 }
+
+// TestExtractAllowsDoubleDotInFilename is the regression for safeJoin
+// over-rejecting: a real file whose name just happens to contain two
+// dots in a row, not a ".." path component, must extract normally.
+func TestExtractAllowsDoubleDotInFilename(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "sample.zip")
+	writeZip(t, zipPath, map[string]string{
+		"foo..bar.txt":     "legal name, not a path escape",
+		"sub/a..b/c..d.txt": "nested, same deal",
+	})
+
+	out, err := Extract(zipPath, 0)
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	defer Cleanup(out)
+
+	checkFile(t, filepath.Join(out, "foo..bar.txt"), "legal name, not a path escape")
+	checkFile(t, filepath.Join(out, "sub", "a..b", "c..d.txt"), "nested, same deal")
+}

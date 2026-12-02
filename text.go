@@ -58,10 +58,30 @@ func newTextSession(a *App, left, right string) *textSession {
 	return s
 }
 
-// newTextSessionFromState reopens a text session as restoreSession saved it.
+// newTextSessionFromState reopens a text session as restoreSession saved
+// it. It does not call newTextSession: that would call reload (an async
+// read) before the saved layout/split/wrap/inline settings below are
+// written into s.diff, racing the read's completion to decide whether
+// they or the defaults end up applied. Setting them first, synchronously,
+// then calling reload once, has no such race.
 func newTextSessionFromState(a *App, t store.TabState) *textSession {
-	s := newTextSession(a, t.Left, t.Right)
+	inline := t.Inline
+	if inline == "" {
+		inline = inlineModes[0]
+	}
+	s := &textSession{
+		app: a, leftPath: t.Left, rightPath: t.Right, inline: inline,
+		rightEnc: fileutil.UTF8, rules: newRuleView(), settings: newRuleSettings(a.store),
+	}
+	s.diff = s.newDiff(editor.NewBuffer(""), editor.NewBuffer(""))
+	s.diff.Layout = editor.DiffLayout(t.Layout)
+	s.diff.SplitPercent = t.SplitPercent
+	s.diff.Wrap = t.Wrap
+	s.diff.ExpandUnchanged = t.ExpandUnchanged
 	_ = s.settings.apply(t.Rules, t.Filters, t.Replace)
+	if s.leftPath != "" || s.rightPath != "" {
+		s.reload()
+	}
 	return s
 }
 
@@ -69,6 +89,8 @@ func (s *textSession) State() store.TabState {
 	return store.TabState{
 		Kind: "text", Left: absPath(s.leftPath), Right: absPath(s.rightPath),
 		Rules: s.settings.r, Filters: s.settings.filters, Replace: s.settings.replace,
+		Layout: int(s.diff.Layout), SplitPercent: s.diff.SplitPercent,
+		Wrap: s.diff.Wrap, ExpandUnchanged: s.diff.ExpandUnchanged, Inline: s.inline,
 	}
 }
 

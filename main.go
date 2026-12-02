@@ -22,6 +22,10 @@ func main() {
 	mygo.App.WhenReady(func() {
 		if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
 			app.store = store.Open(dir)
+			if app.store.CorruptBackup != "" {
+				log.Println("mycompare: could not read saved settings, starting fresh; the unreadable file was kept at", app.store.CorruptBackup)
+				app.toast("无法读取上次保存的设置，已从空白状态启动；损坏的文件已备份在 " + app.store.CorruptBackup)
+			}
 		} else {
 			log.Println("mycompare: no user data directory, sessions and recents will not be saved:", err)
 		}
@@ -37,7 +41,7 @@ func main() {
 		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { app.persist() })
 		if len(args) > 0 {
 			app.openArgs(args)
-		} else {
+		} else if app.restoreOnStartup() {
 			app.restoreSession()
 		}
 	})

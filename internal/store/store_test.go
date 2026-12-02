@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -85,5 +86,77 @@ func TestLabel(t *testing.T) {
 	r2 := Recent{Kind: "text", Left: "/p/l.txt", Right: ""}
 	if got, want := r2.Label(), "l.txt ↔ ？"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestOpenCorruptFileRenamesAndStartsEmpty is the regression for a
+// day-one bug: a store file that fails to parse (half-written by a
+// crash, or from a future version) used to be silently treated as
+// empty, and the first Save afterwards would overwrite it for good —
+// losing every open tab, the whole recent list and every named rule
+// set with no prompt and no way back. Open must instead rename the
+// unreadable file aside before starting fresh, so it is not lost and
+// is not in Save's way either.
+func TestOpenCorruptFileRenamesAndStartsEmpty(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mycompare.json")
+	bad := []byte(`{"session": {"tabs": [`) // truncated, invalid JSON
+	if err := os.WriteFile(path, bad, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := Open(dir)
+
+	if len(s.Data.Session.Tabs) != 0 || len(s.Data.Recents) != 0 || len(s.Data.RuleSets) != 0 {
+		t.Fatalf("a corrupt file must start Data empty, got %+v", s.Data)
+	}
+	if s.CorruptBackup == "" {
+		t.Fatal("CorruptBackup was not set")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the original path should have been renamed away, got err=%v", err)
+	}
+	got, err := os.ReadFile(s.CorruptBackup)
+	if err != nil {
+		t.Fatalf("backup file not found at %q: %v", s.CorruptBackup, err)
+	}
+	if string(got) != string(bad) {
+		t.Errorf("backup content = %q, want the original %q", got, bad)
+	}
+
+	// Save must not touch the backup: it only (re)creates path.
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := os.ReadFile(s.CorruptBackup)
+	if err != nil || string(got2) != string(bad) {
+		t.Errorf("Save must not alter the backup; got %q, err=%v", got2, err)
+	}
+}
+
+// TestOpenMissingFileHasNoBackup confirms the ordinary first-run case
+// (no file yet) is unaffected: no backup, no corrupt-file error.
+func TestOpenMissingFileHasNoBackup(t *testing.T) {
+	s := Open(filepath.Join(t.TempDir(), "never-created"))
+	if s.CorruptBackup != "" {
+		t.Errorf("CorruptBackup = %q, want empty for a store that never existed", s.CorruptBackup)
+	}
+}
+
+// TestAddRecentKeepsMergesWithDifferentOut is the regression for a
+// dedup bug: two merges with the same left/right/base but different
+// output paths used to collapse into one entry (Out was not part of
+// the comparison), silently dropping the other merge from the list.
+func TestAddRecentKeepsMergesWithDifferentOut(t *testing.T) {
+	s := Open(t.TempDir())
+	s.AddRecent(Recent{Kind: "merge", Left: "l", Right: "r", Base: "b", Out: "out1"})
+	s.AddRecent(Recent{Kind: "merge", Left: "l", Right: "r", Base: "b", Out: "out2"})
+	if len(s.Data.Recents) != 2 {
+		t.Fatalf("two merges differing only in Out should both be kept, got %+v", s.Data.Recents)
+	}
+	// Re-adding the same Out as an existing entry still dedupes it.
+	s.AddRecent(Recent{Kind: "merge", Left: "l", Right: "r", Base: "b", Out: "out1"})
+	if len(s.Data.Recents) != 2 {
+		t.Fatalf("re-adding the same Out should still dedupe, got %+v", s.Data.Recents)
 	}
 }

@@ -79,15 +79,25 @@ func Cleanup(dir string) {
 	}
 }
 
-// safeJoin joins dir with name after rejecting a path that would escape it
-// (an absolute path, or one with a ".." component — "zip slip").
+// safeJoin joins dir with name after rejecting a path that would escape
+// it (an absolute path, or a ".." component that walks back out of dir
+// — "zip slip"). It used to reject name by substring
+// (strings.Contains(name, "..")), which caught a real ".." component
+// but also any ordinary filename that merely contains two dots in a
+// row, such as "foo..bar.txt" — a legal name on every platform this
+// extracts on. The Rel check below is the one that actually detects an
+// escape: it runs on the joined, lexically cleaned path, so a literal
+// ".." substring inside one filename component never reaches it; only
+// a real parent-directory step does.
 func safeJoin(dir, name string) (string, error) {
 	name = filepath.ToSlash(name)
-	if filepath.IsAbs(name) || strings.Contains(name, "..") {
+	if filepath.IsAbs(name) {
 		return "", errors.New("archive: unsafe entry path " + name)
 	}
 	cleaned := filepath.Join(dir, filepath.FromSlash(name))
-	// Belt and suspenders: the result must still be inside dir.
+	// The result must still be inside dir: filepath.Rel on the cleaned
+	// path starts with ".." only when the entry actually walked out of
+	// it, never from a ".." that was just part of a filename.
 	rel, err := filepath.Rel(dir, cleaned)
 	if err != nil || strings.HasPrefix(rel, "..") {
 		return "", errors.New("archive: unsafe entry path " + name)

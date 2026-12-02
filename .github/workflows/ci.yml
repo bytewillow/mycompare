@@ -23,8 +23,14 @@ jobs:
       - name: go vet
         run: go vet ./...
 
-      - name: Unit tests (internal/)
-        run: go test ./internal/... -count=1 -v
+      - name: Unit tests (all packages, including main's own)
+        run: go test ./... -count=1 -v
 
       - name: Build
         run: go build -o /tmp/mycompare .
+
+      # go build only compiles; it never decodes the embedded icon, so
+      # a truncated resource file (as happened on 2026-11-29) passes it
+      # silently and only fails here, at packaging time.
+      - name: Package (go tool mygo build)
+        run: go tool mygo build -platform "linux/amd64"

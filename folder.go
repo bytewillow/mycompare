@@ -100,6 +100,11 @@ func newFolderSessionFromState(a *App, t store.TabState) *folderSession {
 	s.expandArchives = t.ExpandArchives
 	s.reportAll = t.ReportAll
 	_ = s.settings.apply(t.Rules, t.Filters, t.Replace)
+	s.search = t.Search
+	if t.FilterIndex >= 0 && t.FilterIndex < len(filterNames) {
+		s.filter = t.FilterIndex
+	}
+	s.sort = ui.SortOrder{Column: t.SortColumn, Descending: t.SortDescending}
 	s.rescan()
 	return s
 }
@@ -110,6 +115,10 @@ func (s *folderSession) State() store.TabState {
 		ModeIndex: modeIndexOf(s.modeName), Exclude: s.exclude, Tolerance: s.tolerance,
 		Rules: s.settings.r, Filters: s.settings.filters, Replace: s.settings.replace, ReportAll: s.reportAll,
 		ExpandArchives: s.expandArchives,
+		Search:         s.search,
+		FilterIndex:    s.filter,
+		SortColumn:     s.sort.Column,
+		SortDescending: s.sort.Descending,
 	}
 }
 

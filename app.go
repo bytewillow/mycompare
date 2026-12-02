@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -211,8 +212,26 @@ func (a *App) home(c *ui.Context) {
 		})
 		ui.Text(c, "Cmd/Ctrl+T 新建 · Cmd/Ctrl+W 关闭 · Cmd/Ctrl+S 保存 · Cmd/Ctrl+R 重新加载").
 			FontSize(12).TextColor(t.TextMuted)
+		a.startupSetting(c)
 		a.recentList(c)
 	})
+}
+
+// startupSetting shows the "启动时恢复上次的标签页" toggle, when there
+// is a store to persist it in (without one, every run starts from the
+// home page anyway, so the setting would have nothing to remember).
+func (a *App) startupSetting(c *ui.Context) {
+	if a.store == nil {
+		return
+	}
+	restore := !a.store.Data.NoRestore
+	if ui.Checkbox(c, &restore, "启动时恢复上次的标签页").
+		Tooltip("关掉后，下次不带文件启动会直接看到这个新建页，而不是自动重新打开上次的标签页和扫描").Changed() {
+		a.store.Data.NoRestore = !restore
+		if err := a.store.Save(); err != nil {
+			a.toast("保存设置失败：" + err.Error())
+		}
+	}
 }
 
 // recentList shows what was recently opened, if any is saved; each entry
@@ -348,7 +367,12 @@ func (a *App) closeSession(s session) {
 }
 
 // persist saves the open tabs so the next run with no files given can
-// restore them; a nil store makes this a no-op.
+// restore them; a nil store makes this a no-op. A failure (a full disk,
+// a permission error) used to be swallowed outright: the next run would
+// open to an empty window with no sign of why. It is now logged with
+// the file's path, and toasted too when the window is still around to
+// show it — not when this runs from OnBeforeQuit, where the window is
+// on its way out and a toast would never be seen.
 func (a *App) persist() {
 	if a.store == nil {
 		return
@@ -358,7 +382,27 @@ func (a *App) persist() {
 		tabs = append(tabs, s.State())
 	}
 	a.store.Data.Session = store.State{Tabs: tabs, Tab: a.tab}
-	_ = a.store.Save()
+	if err := a.store.Save(); err != nil {
+		log.Println("mycompare: could not save settings to", a.store.Path(), ":", err)
+		if a.win != nil {
+			a.toast("保存设置失败：" + err.Error())
+		}
+	}
+}
+
+// restoreOnStartup reports whether main should call restoreSession: not
+// when the user turned the "启动时恢复上次的标签页" setting off (the
+// home page's checkbox, persisted as store.Data.NoRestore), and not
+// when MYCOMPARE_NO_RESTORE is set — a quick way to get to a clean
+// window without digging through settings or deleting the store file
+// by hand, which used to be the only way out of a tab that reopens
+// into a scan of a huge folder, or a path that no longer exists, every
+// single run.
+func (a *App) restoreOnStartup() bool {
+	if os.Getenv("MYCOMPARE_NO_RESTORE") != "" {
+		return false
+	}
+	return a.store == nil || !a.store.Data.NoRestore
 }
 
 // restoreSession reopens the tabs saved by the previous run, called
