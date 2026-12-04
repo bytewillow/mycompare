@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"mycompare/internal/fileutil"
@@ -185,6 +186,13 @@ func (a *App) aboutDialog(c *ui.Context) {
 				TextColor(t.TextMuted).TextAlign(ui.Center).FontSize(13)
 			ui.Text(c, "图标来自 Lucide。").TextColor(t.TextMuted).FontSize(12)
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				// CheckForUpdates opens the updater's own window (its
+				// English/Chinese/... strings, not this dialog's), which
+				// says "up to date" or offers the newer version right
+				// away — on a dev build, or one without a signing key,
+				// it says updates are unavailable rather than silently
+				// doing nothing, so the button is never a dead end.
+				iconTextButton(c, icons.RefreshCW, "检查更新").OnClick(updater.CheckForUpdates)
 				primaryIconTextButton(c, icons.Check, "好").OnClick(func() { a.aboutOpen = false })
 			})
 		})

@@ -3,5 +3,9 @@
   "slug": "mycompare",
   "identifier": "dev.mycompare.app",
   "version": "0.1.0",
-  "copyright": "© 2026 MyCompare"
+  "copyright": "© 2026 MyCompare",
+  "updates": {
+    "publicKey": "Q9qJBDWYb3ytuq49pHWpVl8mF68pVVlVlxtjzGVwX6U=",
+    "github": "bytewillow/mycompare"
+  }
 }

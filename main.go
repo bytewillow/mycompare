@@ -11,12 +11,22 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 
 	"mycompare/internal/store"
 )
 
 func main() {
+	// native.Plugin checks mygo.json's updates.github for a newer signed
+	// release and offers it in a native (no webview) window matching the
+	// rest of the app; see mygo.Use's own doc for why this must be called
+	// before App.Run. A build with no signing key (dev builds, and any
+	// build missing MYGO_UPDATER_PRIVATE_KEY) has nothing to check against,
+	// so the plugin's own automatic check finds nothing and stays quiet;
+	// it does not error or block startup.
+	mygo.Use(native.Plugin)
+
 	app := &App{debugFrames: os.Getenv("MYCOMPARE_DEBUG_FRAMES") != ""}
 	args := os.Args[1:]
 	mygo.App.WhenReady(func() {

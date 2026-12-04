@@ -49,7 +49,14 @@ jobs:
       - name: Unit tests (internal/)
         run: go test ./internal/... -count=1 -v
 
+      # MYGO_UPDATER_PRIVATE_KEY signs the update manifest and archives so
+      # installed apps accept them (see docs/updates.md); without it the
+      # build still succeeds but update-<platform>.json is left out, so a
+      # fork without the secret still gets a release, just not one its
+      # own installs can self-update to.
       - name: Build
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: go tool mygo build -platform "${{ matrix.platform }}"
 
       - name: Upload build artifacts between jobs
@@ -61,6 +68,7 @@ jobs:
             dist/*/*.deb
             dist/*/*.rpm
             dist/*/*.exe
+            dist/*/update-*.json
 
   release:
     needs: build
@@ -75,6 +83,12 @@ jobs:
         with:
           path: artifacts
 
+      # update-<platform>.json ends up attached to this release alongside
+      # the archives; installed apps read it from
+      # releases/latest/download/update-<platform>.json, which GitHub
+      # resolves to this release automatically (gh release create marks
+      # a release "latest" unless told --prerelease or --draft, neither
+      # used here).
       - name: Create the release and upload the binaries
         env:
           GH_TOKEN: ${{ github.token }}
