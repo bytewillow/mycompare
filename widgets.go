@@ -3,24 +3,26 @@ package main
 import (
 	"path/filepath"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // pathField is a path input with a browse button, which also takes files
 // dropped on it. done runs when a path is picked, dropped or submitted.
-func pathField(c *ui.Context, a *App, value *string, placeholder string, dir bool, done func()) {
-	ui.Row(c).Gap(4).Grow(1).AlignItems(ui.Center).Children(func() {
-		in := ui.TextInput(c, value).Placeholder(placeholder).Grow(1)
-		if in.Submitted() {
-			done()
-		}
-		if files := in.DroppedFiles(); len(files) > 0 {
-			*value = files[0]
-			done()
-		}
-		iconButton(c, icons.Browse, "浏览", "浏览…").OnClick(func() {
-			a.browse(placeholder, dir, *value, func(p string) {
-				*value = p
+func pathField(a *App, value *ui.Signal[string], placeholder string, dir bool, done func()) {
+	ui.Row().Style(style.Gap(4), style.Grow(1), style.Align(style.Center)).Children(func() {
+		ui.TextInput(value).Placeholder(placeholder).
+			OnSubmit(done).
+			OnFileDrop(func(files []string) {
+				if len(files) == 0 {
+					return
+				}
+				value.Set(files[0])
+				done()
+			}).Style(style.Grow(1))
+		iconButton(icons.Browse, "浏览", "浏览…").OnClick(func() {
+			a.browse(placeholder, dir, value.Peek(), func(p string) {
+				value.Set(p)
 				done()
 			})
 		})
@@ -31,47 +33,48 @@ func pathField(c *ui.Context, a *App, value *string, placeholder string, dir boo
 // it for assistive technology (screen readers never see a bare icon),
 // tooltip is the hover hint shown to everyone else. Both are required so
 // an icon-only control never loses its meaning.
-func iconButton(c *ui.Context, icon *ui.SVG, label, tooltip string) ui.Element {
-	return ui.Button(c, "").Label(label).Tooltip(tooltip).Children(func() {
-		ui.Icon(c, icon)
+func iconButton[I ui.SVGValue, L ui.StringValue, T ui.StringValue](icon I, label L, tooltip T) ui.Element {
+	return ui.Button("").Label(label).Tooltip(tooltip).Children(func() {
+		ui.Icon(icon)
 	})
 }
 
 // iconTextButton is a button with an icon before its label, for an
 // action important enough to keep its word (Save, Sync…) rather than
 // relying on an icon alone.
-func iconTextButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	return ui.Button(c, "").Children(func() {
-		ui.Icon(c, icon)
-		ui.Text(c, label).SingleLine()
+func iconTextButton[I ui.SVGValue](icon I, label string) ui.Element {
+	return ui.Button("").Children(func() {
+		ui.Icon(icon)
+		ui.Text(label).Style(style.SingleLine(true))
 	})
 }
 
 // primaryIconTextButton is iconTextButton in the accent color, for a
 // view's main action.
-func primaryIconTextButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	return ui.PrimaryButton(c, "").Children(func() {
-		ui.Icon(c, icon)
-		ui.Text(c, label).SingleLine()
+func primaryIconTextButton[I ui.SVGValue](icon I, label string) ui.Element {
+	return ui.PrimaryButton("").Children(func() {
+		ui.Icon(icon)
+		ui.Text(label).Style(style.SingleLine(true))
 	})
 }
 
-// banner is a line of warning above a view, with an action or not.
-func banner(c *ui.Context, msg string, color ui.Color, action string, fn func()) {
-	ui.Row(c).Gap(12).PaddingX(12).PaddingY(8).AlignItems(ui.Center).
-		Background(color.Alpha(0.12)).Children(func() {
-		ui.Text(c, msg).TextColor(color).Grow(1)
-		if action != "" && ui.Button(c, action).Clicked() {
-			fn()
+// banner is a line of warning above a view, with an action or not. msg,
+// color, action and fn are plain parameters fixed for this call (the
+// caller already decided whether to call banner at all, typically from
+// inside a ui.Show bound to the condition), so the plain "if action !=
+// """ below is not a reactive branch that needs ui.Show of its own.
+func banner(msg string, color style.Color, action string, fn func()) {
+	ui.Row().Style(style.Gap(12), style.Padding(8, 12, 8, 12), style.Align(style.Center), style.Background(color.Alpha(0.12))).Children(func() {
+		ui.Text(msg).Style(style.TextColor(color), style.Grow(1))
+		if action != "" {
+			ui.Button(action).OnClick(fn)
 		}
 	})
 }
 
 // toolbar is the row of controls under the path fields.
-func toolbar(c *ui.Context, fn func()) {
-	t := c.Theme()
-	ui.Row(c).Gap(8).PaddingX(8).PaddingY(6).AlignItems(ui.Center).Wrap().
-		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(fn)
+func toolbar(fn func()) {
+	ui.Row().Style(style.Gap(8), style.Padding(6, 8, 6, 8), style.Align(style.Center), style.Wrap(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(fn)
 }
 
 func shortPair(l, r string) string {
@@ -122,5 +125,5 @@ func firstNonEmpty(s ...string) string {
 	return ""
 }
 
-func colorLeftOnly() ui.Color  { return ui.Hex("#8b5cf6") }
-func colorRightOnly() ui.Color { return ui.Hex("#0ea5e9") }
+func colorLeftOnly() style.Color  { return style.Hex("#8b5cf6") }
+func colorRightOnly() style.Color { return style.Hex("#0ea5e9") }

@@ -11,7 +11,7 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/updater/native"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"mycompare/internal/store"
@@ -25,9 +25,9 @@ func main() {
 	// build missing MYGO_UPDATER_PRIVATE_KEY) has nothing to check against,
 	// so the plugin's own automatic check finds nothing and stays quiet;
 	// it does not error or block startup.
-	mygo.Use(native.Plugin)
+	mygo.Use(updater.Plugin)
 
-	app := &App{debugFrames: os.Getenv("MYCOMPARE_DEBUG_FRAMES") != ""}
+	app := newApp(os.Getenv("MYCOMPARE_DEBUG_FRAMES") != "")
 	args := os.Args[1:]
 	mygo.App.WhenReady(func() {
 		if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {

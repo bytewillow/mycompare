@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mycompare/internal/fileutil"
@@ -19,22 +20,25 @@ func isTablePath(p string) bool {
 // text lines. Read-only: MyCompare does not write spreadsheets back.
 type tableSession struct {
 	app                 *App
-	leftPath, rightPath string
+	leftPath, rightPath *ui.Signal[string]
 
 	sheets    []string // names shared by position; "" for CSV
-	sheet     int
+	sheet     *ui.Signal[int]
 	grid      *tablecmp.Grid
 	leftSize  int64
 	rightSize int64
-	loading   bool
-	err       string
+	loading   *ui.Signal[bool]
+	err       *ui.Signal[string]
+	gridGen   *ui.Signal[int]
 	gen       int
-
-	table ui.ListState
 }
 
 func newTableSession(a *App, left, right string) *tableSession {
-	s := &tableSession{app: a, leftPath: left, rightPath: right}
+	s := &tableSession{
+		app: a, leftPath: ui.NewSignal(left), rightPath: ui.NewSignal(right),
+		sheet: ui.NewSignal(0), loading: ui.NewSignal(false), err: ui.NewSignal(""),
+		gridGen: ui.NewSignal(0),
+	}
 	if left != "" || right != "" {
 		s.reload()
 	}
@@ -46,18 +50,21 @@ func newTableSessionFromState(a *App, t store.TabState) *tableSession {
 }
 
 func (s *tableSession) State() store.TabState {
-	return store.TabState{Kind: "table", Left: absPath(s.leftPath), Right: absPath(s.rightPath)}
+	return store.TabState{Kind: "table", Left: absPath(s.leftPath.Peek()), Right: absPath(s.rightPath.Peek())}
 }
 
-func (s *tableSession) Title() string { return "表格 " + shortPair(s.leftPath, s.rightPath) }
-func (s *tableSession) Dirty() bool   { return false }
-func (s *tableSession) Close()        { s.gen++ }
+func (s *tableSession) Title() string {
+	return "表格 " + shortPair(s.leftPath.Peek(), s.rightPath.Peek())
+}
+func (s *tableSession) Dirty() bool { return false }
+func (s *tableSession) Close()      { s.gen++ }
 
 func (s *tableSession) reload() {
 	s.gen++
 	gen := s.gen
-	s.loading, s.err = true, ""
-	left, right := s.leftPath, s.rightPath
+	s.loading.Set(true)
+	s.err.Set("")
+	left, right := s.leftPath.Peek(), s.rightPath.Peek()
 	go func() {
 		var lsheets, rsheets []tablecmp.Sheet
 		var lerr, rerr error
@@ -78,9 +85,9 @@ func (s *tableSession) reload() {
 			if gen != s.gen {
 				return
 			}
-			s.loading = false
+			s.loading.Set(false)
 			if err := firstErr(lerr, rerr); err != nil {
-				s.err = err.Error()
+				s.err.Set(err.Error())
 				return
 			}
 			s.leftSize, s.rightSize = lsz, rsz
@@ -112,112 +119,137 @@ func (s *tableSession) buildSheets(left, right []tablecmp.Sheet) {
 		}
 		s.sheets[i] = name
 	}
-	if s.sheet >= n {
-		s.sheet = 0
+	if s.sheet.Peek() >= n {
+		s.sheet.Set(0)
 	}
 	s.recompute(left, right)
 }
 
 func (s *tableSession) recompute(left, right []tablecmp.Sheet) {
+	sheet := s.sheet.Peek()
 	var l, r [][]string
-	if s.sheet < len(left) {
-		l = left[s.sheet].Rows
+	if sheet < len(left) {
+		l = left[sheet].Rows
 	}
-	if s.sheet < len(right) {
-		r = right[s.sheet].Rows
+	if sheet < len(right) {
+		r = right[sheet].Rows
 	}
 	s.grid = tablecmp.Diff(l, r)
-	s.table = ui.ListState{}
+	s.gridGen.Update(func(n int) int { return n + 1 })
 }
 
 func (s *tableSession) swap() {
-	s.leftPath, s.rightPath = s.rightPath, s.leftPath
+	l, r := s.leftPath.Peek(), s.rightPath.Peek()
+	s.leftPath.Set(r)
+	s.rightPath.Set(l)
 	s.reload()
 }
 
-func (s *tableSession) View(c *ui.Context) {
-	t := c.Theme()
-	c.OnWindowShortcut(ui.Cmd, ui.KeyR, s.reload)
+func (s *tableSession) View() {
+	ui.Shortcut(ui.Cmd, ui.KeyR, s.reload)
 
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Gap(8).Padding(8).AlignItems(ui.Center).Children(func() {
-			pathField(c, s.app, &s.leftPath, "左侧表格（.csv / .xlsx）", false, s.reload)
-			iconButton(c, icons.Swap, "交换左右", "交换左右").OnClick(s.swap)
-			pathField(c, s.app, &s.rightPath, "右侧表格（.csv / .xlsx）", false, s.reload)
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Padding(8), style.Align(style.Center)).Children(func() {
+			pathField(s.app, s.leftPath, "左侧表格（.csv / .xlsx）", false, s.reload)
+			iconButton(icons.Swap, "交换左右", "交换左右").OnClick(s.swap)
+			pathField(s.app, s.rightPath, "右侧表格（.csv / .xlsx）", false, s.reload)
 		})
-		toolbar(c, func() {
-			if len(s.sheets) > 1 {
-				sheet := s.sheets[s.sheet]
-				if ui.Select(c, &sheet, s.sheets).Changed() {
-					for i, name := range s.sheets {
-						if name == sheet {
-							s.sheet = i
+		toolbar(func() {
+			ui.Show(func() bool { return len(s.sheets) > 1 }, func() {
+				names := s.sheets
+				label := ui.NewSignal(s.sheets[s.sheet.Peek()])
+				ui.Select(label, names).OnChange(func() {
+					for i, name := range names {
+						if name == label.Peek() {
+							s.sheet.Set(i)
 						}
 					}
 					s.reload()
-				}
-			}
-			ui.Spacer(c)
-			switch {
-			case s.loading:
-				ui.Text(c, "加载中…").TextColor(t.TextMuted)
-			case s.grid != nil:
-				ui.Text(c, fmt.Sprintf("%d 行有改动 · 仅左侧 %d 行 · 仅右侧 %d 行",
-					s.grid.ChangedRows, s.grid.RemovedRows, s.grid.AddedRows)).TextColor(t.TextMuted)
-			}
-			ui.Text(c, fileutil.HumanSize(s.leftSize)).TextColor(t.TextMuted).Tooltip("左侧文件大小")
-			ui.Text(c, fileutil.HumanSize(s.rightSize)).TextColor(t.TextMuted).Tooltip("右侧文件大小")
-			iconButton(c, icons.RefreshCW, "重新加载", "重新加载（Cmd/Ctrl+R）").OnClick(s.reload)
-		})
-		if s.err != "" {
-			banner(c, s.err, t.Danger, "", nil)
-			return
-		}
-		if s.loading || s.grid == nil {
-			ui.Column(c).Grow(1).Center().Children(func() {
-				if s.loading {
-					ui.Spinner(c)
-				} else {
-					ui.Text(c, "选择或拖入左右两个表格文件开始对比").TextColor(t.TextMuted)
+				})
+			})
+			ui.Spacer()
+			ui.Dynamic(func() {
+				switch {
+				case s.loading.Get():
+					ui.Text("加载中…").Style(style.TextColor(style.Palette.TextMuted))
+				case s.grid != nil:
+					s.gridGen.Get()
+					ui.Textf("%d 行有改动 · 仅左侧 %d 行 · 仅右侧 %d 行",
+						s.grid.ChangedRows, s.grid.RemovedRows, s.grid.AddedRows).Style(style.TextColor(style.Palette.TextMuted))
 				}
 			})
-			return
-		}
-		s.renderGrid(c)
+			// Bound through functions (not plain ui.Text(fileutil.HumanSize(...)),
+			// which would read leftSize/rightSize exactly once, at mount,
+			// while reload is still in flight and both are still their
+			// zero value — a real run showed "0 B / 0 B" forever).
+			ui.Text(func() string { s.gridGen.Get(); return fileutil.HumanSize(s.leftSize) }).Style(style.TextColor(style.Palette.TextMuted)).Tooltip("左侧文件大小")
+			ui.Text(func() string { s.gridGen.Get(); return fileutil.HumanSize(s.rightSize) }).Style(style.TextColor(style.Palette.TextMuted)).Tooltip("右侧文件大小")
+			iconButton(icons.RefreshCW, "重新加载", "重新加载（Cmd/Ctrl+R）").OnClick(s.reload)
+		})
+		ui.Show(func() bool { return s.err.Get() != "" }, func() {
+			banner(s.err.Get(), style.Palette.Danger, "", nil)
+		})
+		ui.Show(func() bool { return s.err.Get() == "" }, func() {
+			ui.Show(func() bool { s.gridGen.Get(); return s.loading.Get() || s.grid == nil }, func() {
+				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Show(func() bool { return s.loading.Get() }, func() {
+						ui.Spinner()
+					}, func() {
+						ui.Text("选择或拖入左右两个表格文件开始对比").Style(style.TextColor(style.Palette.TextMuted))
+					})
+				})
+			}, func() {
+				// Show's branch body itself runs once, untracked, when
+				// the branch mounts (confirmed by a real run: reading
+				// gridGen here used to warn "reads a signal outside any
+				// binding ... read it once and never again"). The outer
+				// Show's cond only flips bool when grid appears or
+				// disappears, not on every reload while it stays
+				// non-nil, so a Dynamic reading gridGen here is what
+				// actually remounts renderGrid's table on each reload.
+				ui.Dynamic(func() {
+					s.gridGen.Get()
+					s.renderGrid()
+				})
+			})
+		})
 	})
 }
 
 // renderGrid shows the grid as a table with a row-number column, left and
 // right values stacked in each cell (so a cell shows both sides at once
 // rather than needing a click to see the other), colored by status.
-func (s *tableSession) renderGrid(c *ui.Context) {
-	t := c.Theme()
+func (s *tableSession) renderGrid() {
 	g := s.grid
 	cols := make([]ui.TableColumn, 0, g.Cols+1)
-	cols = append(cols, ui.TableColumn{Title: "#", ID: "rownum", Width: 56, Align: ui.End, RowHeader: true, Fixed: true})
+	cols = append(cols, ui.TableColumn{Title: "#", ID: "rownum", Width: 56, Align: style.End, RowHeader: true, Fixed: true})
 	for j := 0; j < g.Cols; j++ {
 		cols = append(cols, ui.TableColumn{Title: colName(j), ID: fmt.Sprintf("c%d", j), Width: 160})
 	}
-	ui.Table(c, &s.table, cols, g.Rows, func(row, col int) {
+	rows := make([]int, g.Rows)
+	for i := range rows {
+		rows[i] = i
+	}
+	ui.Table(rows, func(row int) int { return row }, cols, func(row, col int) {
 		if col == 0 {
-			ui.Text(c, fmt.Sprintf("%d", row+1)).TextColor(t.TextMuted).SingleLine()
+			ui.Textf("%d", row+1).Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 			return
 		}
 		cell := g.Cells[row][col-1]
 		switch cell.Status {
 		case tablecmp.Same:
-			ui.Text(c, cell.Left).SingleLine().TruncateMiddle()
+			ui.Text(cell.Left).Style(style.SingleLine(true)).TruncateMiddle()
 		case tablecmp.Different:
-			ui.Column(c).Gap(1).Children(func() {
-				ui.Text(c, cell.Left).TextColor(t.Danger).SingleLine().TruncateMiddle()
-				ui.Text(c, cell.Right).TextColor(t.Text).SingleLine().TruncateMiddle()
+			ui.Column().Style(style.Gap(1)).Children(func() {
+				ui.Text(cell.Left).Style(style.TextColor(style.Palette.Danger), style.SingleLine(true)).TruncateMiddle()
+				ui.Text(cell.Right).Style(style.TextColor(style.Palette.Text), style.SingleLine(true)).TruncateMiddle()
 			})
 		case tablecmp.LeftOnly:
-			ui.Text(c, cell.Left).TextColor(colorLeftOnly()).SingleLine().TruncateMiddle()
+			ui.Text(cell.Left).Style(style.TextColor(colorLeftOnly()), style.SingleLine(true)).TruncateMiddle()
 		case tablecmp.RightOnly:
-			ui.Text(c, cell.Right).TextColor(colorRightOnly()).SingleLine().TruncateMiddle()
+			ui.Text(cell.Right).Style(style.TextColor(colorRightOnly()), style.SingleLine(true)).TruncateMiddle()
 		}
-	}).Grow(1)
+	}).Style(style.Grow(1))
 }
 
 // colName gives a column its spreadsheet-style letter (A, B, …, Z, AA, …),

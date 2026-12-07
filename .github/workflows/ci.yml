@@ -15,10 +15,10 @@ jobs:
         with:
           go-version: '1.27'
 
-      - name: Install GTK 3 (needed by MyGo's native UI on Linux)
+      - name: Install GTK 4 (needed by MyGo 1.0's native UI on Linux)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev
+          sudo apt-get install -y libgtk-4-dev
 
       - name: go vet
         run: go vet ./...

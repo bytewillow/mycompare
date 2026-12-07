@@ -56,17 +56,17 @@ func writeTarGz(t *testing.T, path string, files map[string]string) {
 
 func TestIsArchive(t *testing.T) {
 	cases := map[string]bool{
-		"a.zip":        true,
-		"A.ZIP":        true,
-		"a.tar.gz":     true,
-		"a.tgz":        true,
-		"a.TGZ":        true,
-		"a.txt":        false,
-		"a.tar":        false,
-		"a.gz":         false,
-		"noextension":  false,
-		"dir/a.zip":    true,
-		"a.zip.bak":    false,
+		"a.zip":       true,
+		"A.ZIP":       true,
+		"a.tar.gz":    true,
+		"a.tgz":       true,
+		"a.TGZ":       true,
+		"a.txt":       false,
+		"a.tar":       false,
+		"a.gz":        false,
+		"noextension": false,
+		"dir/a.zip":   true,
+		"a.zip.bak":   false,
 	}
 	for name, want := range cases {
 		if got := IsArchive(name); got != want {
@@ -79,9 +79,9 @@ func TestExtractZip(t *testing.T) {
 	dir := t.TempDir()
 	zipPath := filepath.Join(dir, "sample.zip")
 	writeZip(t, zipPath, map[string]string{
-		"readme.txt":      "hello",
-		"sub/nested.txt":  "nested content",
-		"sub/deep/x.txt":  "deep",
+		"readme.txt":     "hello",
+		"sub/nested.txt": "nested content",
+		"sub/deep/x.txt": "deep",
 	})
 
 	out, err := Extract(zipPath, 0)
@@ -99,8 +99,8 @@ func TestExtractTarGz(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sample.tar.gz")
 	writeTarGz(t, path, map[string]string{
-		"a.txt":     "A",
-		"b/c.txt":   "C",
+		"a.txt":   "A",
+		"b/c.txt": "C",
 	})
 
 	out, err := Extract(path, 0)
@@ -192,7 +192,7 @@ func TestExtractAllowsDoubleDotInFilename(t *testing.T) {
 	dir := t.TempDir()
 	zipPath := filepath.Join(dir, "sample.zip")
 	writeZip(t, zipPath, map[string]string{
-		"foo..bar.txt":     "legal name, not a path escape",
+		"foo..bar.txt":      "legal name, not a path escape",
 		"sub/a..b/c..d.txt": "nested, same deal",
 	})
 

@@ -31,7 +31,7 @@
 
 ## 运行
 
-需要 **Go 1.27+**。原生 UI 不需要 Bun，也不需要 webview（Linux 只要 GTK 3）。
+需要 **Go 1.27+**。原生 UI 不需要 Bun，也不需要 webview（Linux 只要 GTK 4）。
 
 ```bash
 cd mycompare
@@ -182,3 +182,28 @@ git push origin v0.2.0
   - **会话恢复丢视图状态**：文本对比原来只存路径和规则,不存布局(左右/上下)、分栏比例、自动换行、显示全部行、单词/字符高亮模式；文件夹对比原来不存文件名搜索、状态筛选、列排序。现在 `store.TabState` 补了这些字段（都是 `omitempty`,老的存档文件缺这些字段时回退到和全新标签页一样的默认值，不会出现乱序的筛选或者越界的筛选下标),`textSession`/`folderSession` 的 `State()`/`FromState` 对应读写。写了 `viewstate_test.go` 覆盖往返序列化、默认值回退、越界筛选下标归零三种情况。
   - **archive 的 zip-slip 检查误伤合法文件名**：`safeJoin` 原来用 `strings.Contains(name, "..")` 整体拒绝，会把 `foo..bar.txt` 这种合法文件名也当成路径逃逸挡掉；真正识别逃逸的是后面 `filepath.Rel` 对拼接后路径的检查，删掉这个多余的子串判断后用一个真实压缩包（含 `foo..bar.txt`、`sub/a..b/c..d.txt`）验证能正常解压，原有的 zip-slip 测试（`../../escaped.txt`）依然能正确拦截。
   - **两处小瑕疵**：`TabState.Kind` 的注释只列了 4 种，补上了 `image`/`table`；`AddRecent` 去重原来不比较 `Out`，导致两个只是输出路径不同的三方合并会在"最近打开"列表里互相覆盖，加上 `Out` 的比较后用专门的单测验证两条记录都保留、相同 `Out` 的重复记录依然正确去重。
+
+## 迁移到 MyGo 1.0 beta
+
+MyGo 1.0（当前为 beta）把原生 UI 的核心从"每帧重新运行整个视图函数"（即时模式）换成了保留式、基于信号的引擎：视图函数在窗口打开时只运行一次，之后的变化都绑定到信号（`*ui.Signal[T]`）上，信号变化时只重新求值读取了它的那部分绑定。本项目已完整迁移到 `github.com/egoist/mygo v1.0.0-beta.4`，过程和验证方式记录如下。
+
+### 迁移步骤
+
+1. 用官方工具链 `go tool mygo migrate-ui -write .` 做机械性改写（去掉 `c *ui.Context` 参数、链式样式方法改成 `.Style(s.Xxx(...))`、改名的符号换新名），15 个文件、129 条 `TODO(mygo 1.0)` 留给人工处理。
+2. 对照官方迁移指南（`docs-zh/ui/migration.md`、`views.md`、`styling.md`、`data.md`）逐条手工改写每一条 TODO：所有需要跨 `reload()`（文件读取、文件夹扫描、解码图片等异步操作）存活的状态都改成 `*ui.Signal[T]`（文本对比的 `leftPath`/`diff`/`layout` 等、文件夹对比的 `res`/`modeName`/`chosen` 等、合并/十六进制/图片/表格会话的对应字段），不跨这类边界的纯计算结果（`ruleView` 的 `items`/`hunks` 等）保持纯字段。
+3. `ui.OutlineState`/`ui.ListState` 整个概念在 1.0 中消失：文件夹对比的左右分栏树改成两棵独立 `ui.OutlineTable`，共享同一个 `*ui.Set[string]`（展开的文件夹）和 `*ui.Signal[string]`（选中行），不再需要之前为了同步两棵树手写的 `syncRightOutline()`。
+4. Linux 后端从 GTK 3 换成了 GTK 4（`cmd/mygo` 打包时的运行时依赖）：CI、发布工作流和开发环境都需要装 `libgtk-4-dev` 而不是 `libgtk-3-dev`。
+
+### 真实验证中发现并修复的响应式接线问题
+
+编译通过只说明语法对，不说明响应式图接对了——以下问题都是编译器看不出来、必须真机跑起来才会暴露的，均在 InstaBox 沙盒里用 Xvfb 真实运行、截图或看 MyGo 开发构建自带的运行时告警抓到，然后修复验证：
+
+- **文本对比重新加载后画面一直空白**：渲染那块 `ui.Dynamic` 里把 `s.diff` 读成了 `.Peek()`（不追踪）而不是 `.Get()`，`reload()` 异步完成后把 `s.diff` 换成新对象，但没有任何绑定因此醒来重新渲染，导致空白的初始 diff 永远留在屏幕上。改成 `.Get()` 后用命令行直接打开示例文件验证：正确显示 4 处差异、`+7 −5`、单词级高亮。
+- **三方合并的冲突面板永远显示"没有未解决的冲突"**：`refreshBlocks` 靠比较 `buffer.Version()` 和自己记的 `seenVersion` 来判断要不要重算，`reload()` 里把 `seenVersion` 重置为 `0`，恰好和新建 buffer 自身的初始版本号（也是 `0`）相等，第一次该算的时候被误判成"没变"直接跳过。改成一个不可能和任何真实版本号相等的哨兵值（`^uint64(0)`）。
+- **同一处改成 `ui.Effect` 时触发了 MyGo 开发构建的运行时 panic**：`mygo: ... writes a signal while ... an effect runs`——`ui.Effect` 的函数体禁止写信号，只能读；真正允许写信号的是 `ui.Watch` 的 `apply`。改用 `ui.Watch(bufVersion.Get, func(v, prev uint64){ s.refreshBlocks(t) })` 后不再触发，且 `apply` 本身在创建时就会立即跑一次（文档写明），不需要额外手动触发首次计算。
+- **表格对比打开一个多工作表文件直接被 MyGo 开发构建 panic 挡住**：`mygo: ... reads a signal outside any binding: it reads it once ... and never again`——`ui.Show` 的 then/otherwise 分支函数体本身是非追踪的（只在挂载时跑一次，和组件体一样），在分支体内部调用 `.Get()` 期望触发重渲染是没用的；真正要追踪的读取必须发生在 `cond` 函数里，或者分支体外面包一层 `ui.Dynamic`。表格对比的网格渲染（`renderGrid`）、文件夹对比批量操作条的"已选中 N 项"计数（原来直接在分支体里调 `s.chosen.Len()`）都是这个模式，统一在分支体外包 `ui.Dynamic` 解决。
+- **文件夹对比切换到"内容（逐字节，可用规则）"模式后，规则工具栏永远不出现**：`folderSession.mode()` 内部用 `s.modeName.Peek()` 判断当前模式，被一个 `ui.Show` 的 `cond` 函数调用；`cond` 函数本身是追踪的，但它调用的 `mode()` 内部用 `Peek` 意味着这次追踪什么都没订阅到，于是这个 `Show` 永远不会因为 `modeName` 改变而重新判断。改成 `Get()` 后用 UI 实际点击下拉菜单切到内容模式验证："忽略空白"等规则勾选框正确出现。
+- **表格对比的文件大小一直显示"0 B / 0 B"**：`ui.Text(fileutil.HumanSize(s.leftSize))` 把当时（挂载时，`reload()` 还没跑完）的值直接算成字符串传给 `ui.Text`，不是绑定，`reload()` 完成后永远不会再读一次。改成 `ui.Text(func() string { ... })` 的函数形式并在内部读一个每次 reload 都会变的信号，验证显示变成了真实文件大小（"81 B 81 B"）。
+- **选中文本对比里不同的行，行对比面板不会跟着换**：`s.lineDetail` 从一个非 nil 面板换成另一个非 nil 面板时，包着它的 `ui.Show`（`cond` 判断"是否非 nil"）这个布尔值没变，分支体不会重新执行，所以显示的还是第一次打开的那个面板。改成 `ui.Dynamic` 直接包整个渲染逻辑（而不是外面套一层 `Show` 判断可见性），每次信号变化都会重新渲染。
+
+这些问题的共同模式是：**`ui.Show`/组件体本身只在挂载时跑一次，不是响应式绑定**——只有 `cond` 函数、`ui.Dynamic` 的函数体、或者直接传给 `ui.Text`/`ui.Checkbox` 等控件的信号/函数才会被追踪。修复后重新跑了全套 `go vet`、`go test ./... -count=1`、`go build .`、`go tool mygo build`（Linux 和 Windows 两个平台），并用 Xvfb 真机截图逐一确认了文本、文件夹（含重新扫描、搜索过滤、切换对比模式）、三方合并（含冲突解决按钮）、十六进制、图片（含像素差异视图切换）、表格对比（含多工作表、文件大小）八种场景，均显示正确数据，不再有运行时告警。

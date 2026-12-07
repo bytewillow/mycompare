@@ -38,9 +38,11 @@ func appearanceIcon(m mygo.ThemeSource) *ui.SVG {
 // applyAppearance sets the window's appearance source and remembers the
 // choice, so the next run starts the same way. Called once at startup
 // (with the saved mode, or the default if none was saved) and again each
-// time the user cycles the toggle.
+// time the user cycles the toggle. appearance is a signal (not a plain
+// field) so the toggle button's icon and tooltip, bound to it in app.go,
+// update the moment it changes instead of needing the view to run again.
 func (a *App) applyAppearance(m mygo.ThemeSource) {
-	a.appearance = m
+	a.appearance.Set(m)
 	mygo.Theme.SetSource(m)
 	if a.store != nil {
 		a.store.Data.Appearance = string(m)
@@ -49,11 +51,13 @@ func (a *App) applyAppearance(m mygo.ThemeSource) {
 }
 
 // cycleAppearance moves to the next mode in appearanceModes, wrapping
-// around: system -> light -> dark -> system.
+// around: system -> light -> dark -> system. It runs from a click
+// handler, so Peek (not Get) is right: this one-off read is not a
+// binding that should keep following a.appearance afterward.
 func (a *App) cycleAppearance() {
 	cur := 0
 	for i, m := range appearanceModes {
-		if m == a.appearance {
+		if m == a.appearance.Peek() {
 			cur = i
 		}
 	}
@@ -63,8 +67,6 @@ func (a *App) cycleAppearance() {
 // restoreAppearance applies the mode saved by a previous run, or the
 // default (system) when none was saved or there is no store.
 func (a *App) restoreAppearance() {
-	if a.store != nil {
-	}
 	m := mygo.ThemeSystem
 	if a.store != nil && a.store.Data.Appearance != "" {
 		m = mygo.ThemeSource(a.store.Data.Appearance)

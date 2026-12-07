@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/Cyenoch/mygoicons v0.4.0
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v1.0.0-beta.4
 	github.com/xuri/excelize/v2 v2.11.1
 	golang.org/x/image v0.48.0
 	golang.org/x/text v0.44.0

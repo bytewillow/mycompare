@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -16,29 +17,44 @@ import (
 
 // mergeSession merges two files that changed a common ancestor, showing
 // each side's changes above and the editable result below.
+//
+// leftDiff, rightDiff and out hold *editor.DiffState/*editor.State
+// themselves: reload() builds fresh ones and assigns them directly
+// (plain fields, not signals) because the panes showing them only need
+// to remount once per successful reload, which loadGen (bumped there)
+// already drives — see View(). Editing out's buffer afterward goes
+// through editor's own retained machinery (Refresh()), not through a
+// signal: see refreshBlocks.
 type mergeSession struct {
 	app                                    *App
-	leftPath, rightPath, basePath, outPath string
-	enc                                     fileutil.Encoding
+	leftPath, rightPath, basePath, outPath *ui.Signal[string]
+	enc                                    fileutil.Encoding
 	leftDiff, rightDiff                    *editor.DiffState
-	out                                     *editor.State
-	result                                  merge3.Result
-	blocks                                  []merge3.Block
-	seenBuf                                 *editor.Buffer
-	seenVersion                             uint64
-	topHeight, topSplit                     float32
-	loading                                 bool
-	err                                     string
-	gen                                     int
+	out                                    *editor.State
+	result                                 merge3.Result
+	blocks                                 []merge3.Block
+	blocksGen                              *ui.Signal[int] // bumped when blocks is recomputed
+	seenVersion                            uint64
+	topHeight, topSplit                    *ui.Signal[float32]
+	loading                                *ui.Signal[bool]
+	err                                    *ui.Signal[string]
+	loadGen                                *ui.Signal[int] // bumped on each successful reload: remounts the diff/editor panes
+	gen                                    int
 }
 
 func newMergeSession(a *App, left, right, base, out string) *mergeSession {
 	s := &mergeSession{
-		app: a, leftPath: left, rightPath: right, basePath: base, outPath: out,
-		enc: fileutil.UTF8, topHeight: 300, topSplit: 50,
-		out:       &editor.State{Buffer: editor.NewBuffer("")},
-		leftDiff:  &editor.DiffState{Layout: editor.DiffUnified},
-		rightDiff: &editor.DiffState{Layout: editor.DiffUnified},
+		app: a, leftPath: ui.NewSignal(left), rightPath: ui.NewSignal(right),
+		basePath: ui.NewSignal(base), outPath: ui.NewSignal(out),
+		enc: fileutil.UTF8, topHeight: ui.NewSignal[float32](300), topSplit: ui.NewSignal[float32](50),
+		out:         &editor.State{Buffer: editor.NewBuffer("")},
+		leftDiff:    &editor.DiffState{Layout: editor.DiffUnified},
+		rightDiff:   &editor.DiffState{Layout: editor.DiffUnified},
+		seenVersion: ^uint64(0),
+		blocksGen:   ui.NewSignal(0),
+		loading:     ui.NewSignal(false),
+		err:         ui.NewSignal(""),
+		loadGen:     ui.NewSignal(0),
 	}
 	if left != "" || right != "" {
 		s.reload()
@@ -52,11 +68,14 @@ func newMergeSessionFromState(a *App, t store.TabState) *mergeSession {
 }
 
 func (s *mergeSession) State() store.TabState {
-	return store.TabState{Kind: "merge", Left: absPath(s.leftPath), Right: absPath(s.rightPath), Base: absPath(s.basePath), Out: absPath(s.outPath)}
+	return store.TabState{
+		Kind: "merge", Left: absPath(s.leftPath.Peek()), Right: absPath(s.rightPath.Peek()),
+		Base: absPath(s.basePath.Peek()), Out: absPath(s.outPath.Peek()),
+	}
 }
 
 func (s *mergeSession) Title() string {
-	return "合并 " + shortPair(s.leftPath, s.rightPath)
+	return "合并 " + shortPair(s.leftPath.Peek(), s.rightPath.Peek())
 }
 func (s *mergeSession) Dirty() bool { return s.out.Buffer.Modified() }
 func (s *mergeSession) Close()      { s.gen++ }
@@ -65,8 +84,10 @@ func (s *mergeSession) Close()      { s.gen++ }
 func (s *mergeSession) reload() {
 	s.gen++
 	gen := s.gen
-	l, r, b := s.leftPath, s.rightPath, s.basePath
-	s.loading, s.err = true, ""
+	l, r, b := s.leftPath.Peek(), s.rightPath.Peek(), s.basePath.Peek()
+	outPath := s.outPath.Peek()
+	s.loading.Set(true)
+	s.err.Set("")
 	go func() {
 		lt, le, lerr := fileutil.ReadText(l)
 		rt, _, rerr := fileutil.ReadText(r)
@@ -76,12 +97,12 @@ func (s *mergeSession) reload() {
 			if gen != s.gen {
 				return
 			}
-			s.loading = false
+			s.loading.Set(false)
 			if err := firstErr(lerr, rerr, berr); err != nil {
-				s.err = err.Error()
+				s.err.Set(err.Error())
 				return
 			}
-			lang := editor.LanguageFor(filepath.Base(firstNonEmpty(s.outPath, l, r, b)))
+			lang := editor.LanguageFor(filepath.Base(firstNonEmpty(outPath, l, r, b)))
 			mk := func(text string) *editor.Buffer {
 				buf := editor.NewBuffer(text)
 				buf.SetLanguage(lang)
@@ -92,7 +113,18 @@ func (s *mergeSession) reload() {
 			s.rightDiff = &editor.DiffState{Old: base, New: mk(rt), Layout: editor.DiffUnified, KeepScrollbars: true}
 			s.result, s.enc = res, le
 			s.out = &editor.State{Buffer: mk(res.Text()), KeepScrollbars: true}
-			s.seenBuf = nil
+			// seenVersion must not equal the fresh buffer's own initial
+			// Version() (editor.NewBuffer starts it at 0, same as the
+			// zero value this field would otherwise have): refreshBlocks
+			// compares the two to decide whether to recompute, and a
+			// false "unchanged" match on the very first call after a
+			// reload left the conflict panel reporting zero conflicts
+			// while the merge result still had marker lines in it, a
+			// real bug this sentinel (no real Version() can equal it)
+			// closes.
+			s.seenVersion = ^uint64(0)
+			s.blocks = nil
+			s.loadGen.Update(func(n int) int { return n + 1 })
 		})
 	}()
 }
@@ -106,19 +138,29 @@ func (s *mergeSession) remerge() {
 }
 
 // refreshBlocks finds the conflict blocks left in the result after each
-// edit, and tints their lines.
+// edit, and tints their lines. Called from the per-mount ui.Watch set
+// up in View() that polls s.out.Buffer.Version() (editor.Buffer has no
+// change signal of its own to bind to): it mutates st fields directly
+// and calls Refresh(), as editor's retained state wants, rather than
+// letting a remount of the editor itself pick them up. It must run as
+// a Watch's apply, not inside a ui.Effect: it writes blocksGen, and
+// MyGo's dev build panics the moment an Effect writes a signal ("should
+// only read ... write it in an event handler or a Watch's apply"),
+// caught by a real run under Xvfb, not by the compiler.
 func (s *mergeSession) refreshBlocks(t *ui.Theme) {
 	b := s.out.Buffer
-	if b == s.seenBuf && b.Version() == s.seenVersion {
+	if b.Version() == s.seenVersion {
 		return
 	}
-	s.seenBuf, s.seenVersion = b, b.Version()
+	s.seenVersion = b.Version()
 	s.blocks = merge3.Blocks(b.String())
 	bgs := make([]editor.LineBackground, 0, len(s.blocks))
 	for _, bl := range s.blocks {
 		bgs = append(bgs, editor.LineBackground{First: bl.Start, Last: bl.End - 1, Color: t.Danger.Alpha(0.14)})
 	}
 	s.out.LineBackgrounds = bgs
+	s.out.Refresh()
+	s.blocksGen.Update(func(n int) int { return n + 1 })
 }
 
 func (s *mergeSession) resolve(i int, ch merge3.Choice) {
@@ -148,9 +190,9 @@ func (s *mergeSession) save() {
 }
 
 func (s *mergeSession) saveNow() {
-	if s.outPath == "" {
-		s.app.saveAs("保存合并结果", s.leftPath, func(p string) {
-			s.outPath = p
+	if s.outPath.Peek() == "" {
+		s.app.saveAs("保存合并结果", s.leftPath.Peek(), func(p string) {
+			s.outPath.Set(p)
 			s.write()
 		})
 		return
@@ -165,119 +207,140 @@ func (s *mergeSession) write() {
 		return
 	}
 	data, err := fileutil.Encode(buf.Bytes(), s.enc)
+	outPath := s.outPath.Peek()
 	if err == nil {
-		err = fileutil.WriteFile(s.outPath, data)
+		err = fileutil.WriteFile(outPath, data)
 	}
 	if err != nil {
 		s.app.toast("保存失败：" + err.Error())
 		return
 	}
 	s.out.Buffer.MarkSaved()
-	s.app.toast("已保存 " + filepath.Base(s.outPath))
+	s.app.toast("已保存 " + filepath.Base(outPath))
 }
 
-func (s *mergeSession) View(c *ui.Context) {
-	t := c.Theme()
-	s.refreshBlocks(t)
-	c.OnWindowShortcut(ui.Cmd, ui.KeyS, s.save)
-	c.OnWindowShortcut(ui.Cmd, ui.KeyR, s.remerge)
+func (s *mergeSession) View() {
+	ui.Shortcut(ui.Cmd, ui.KeyS, s.save)
+	ui.Shortcut(ui.Cmd, ui.KeyR, s.remerge)
 
-	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).Gap(6).Padding(8).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				pathField(c, s.app, &s.leftPath, "左侧（我的版本）", false, s.reload)
-				pathField(c, s.app, &s.basePath, "基准（共同祖先）", false, s.reload)
-				pathField(c, s.app, &s.rightPath, "右侧（对方版本）", false, s.reload)
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Column().Style(style.Gap(6), style.Padding(8)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				pathField(s.app, s.leftPath, "左侧（我的版本）", false, s.reload)
+				pathField(s.app, s.basePath, "基准（共同祖先）", false, s.reload)
+				pathField(s.app, s.rightPath, "右侧（对方版本）", false, s.reload)
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				pathField(c, s.app, &s.outPath, "输出文件（留空则保存时选择）", false, func() {})
-				switch {
-				case s.loading:
-					ui.Spinner(c)
-				case s.leftPath != "" || s.rightPath != "":
-					ui.Text(c, fmt.Sprintf("自动合并 %d 处 · 冲突 %d 处", s.result.AutoMerged, s.result.Conflicts)).TextColor(t.TextMuted)
-				}
-				iconButton(c, icons.RefreshCW, "重新合并", "按三个输入文件重新自动合并（Cmd/Ctrl+R）").OnClick(s.remerge)
-				primaryIconTextButton(c, icons.Save, "保存结果").Tooltip("Cmd/Ctrl+S").OnClick(s.save)
-			})
-		})
-		if s.basePath == "" && (s.leftPath != "" || s.rightPath != "") {
-			banner(c, "没有选择基准文件：两边所有不同之处都会作为冲突。", t.Warning, "", nil)
-		}
-		if s.err != "" {
-			banner(c, s.err, t.Danger, "", nil)
-		}
-		ui.SplitVertical(c, &s.topHeight, func() {
-			ui.SplitPercent(c, &s.topSplit, func() {
-				diffPane(c, "基准 → 左侧", s.leftDiff)
-			}, func() {
-				diffPane(c, "基准 → 右侧", s.rightDiff)
-			}).Fill()
-		}, func() {
-			ui.Row(c).Fill().Children(func() {
-				ui.Column(c).Grow(1).FillHeight().Children(func() {
-					ui.Text(c, "合并结果（可直接编辑，Cmd/Ctrl+F 查找）").Bold().Padding(6, 8)
-					editor.View(c, s.out).Grow(1)
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				pathField(s.app, s.outPath, "输出文件（留空则保存时选择）", false, func() {})
+				ui.Dynamic(func() {
+					switch {
+					case s.loading.Get():
+						ui.Spinner()
+					case s.leftPath.Get() != "" || s.rightPath.Get() != "":
+						s.loadGen.Get()
+						ui.Textf("自动合并 %d 处 · 冲突 %d 处", s.result.AutoMerged, s.result.Conflicts).Style(style.TextColor(style.Palette.TextMuted))
+					}
 				})
-				s.conflictPanel(c)
-			})
-		}).Grow(1)
-	})
-}
-
-func diffPane(c *ui.Context, title string, d *editor.DiffState) {
-	t := c.Theme()
-	ui.Column(c).Fill().Children(func() {
-		added, deleted := d.Stats()
-		ui.Row(c).Gap(8).Padding(6, 8).Children(func() {
-			ui.Text(c, title).Bold()
-			ui.Text(c, fmt.Sprintf("+%d  −%d", added, deleted)).TextColor(t.TextMuted)
-		})
-		editor.DiffView(c, d).Grow(1)
-	})
-}
-
-func (s *mergeSession) conflictPanel(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Width(330).FillHeight().BorderWidth(0, 0, 0, 1).BorderColor(t.Border).Children(func() {
-		ui.Column(c).Gap(6).Padding(10).Children(func() {
-			n := len(s.blocks)
-			if n == 0 {
-				ui.Text(c, "没有未解决的冲突").Bold().TextColor(t.Success)
-				return
-			}
-			ui.Text(c, fmt.Sprintf("未解决冲突 %d 处", n)).Bold().TextColor(t.Danger)
-			ui.Row(c).Gap(4).Wrap().Children(func() {
-				iconTextButton(c, icons.ArrowLeft, "全部用左侧").OnClick(func() { s.resolveAll(merge3.TakeLeft) })
-				iconTextButton(c, icons.ArrowRight, "全部用右侧").OnClick(func() { s.resolveAll(merge3.TakeRight) })
+				iconButton(icons.RefreshCW, "重新合并", "按三个输入文件重新自动合并（Cmd/Ctrl+R）").OnClick(s.remerge)
+				primaryIconTextButton(icons.Save, "保存结果").Tooltip("Cmd/Ctrl+S").OnClick(s.save)
 			})
 		})
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Gap(10).Padding(10).Children(func() {
-				for i, b := range s.blocks {
-					ui.Column(c.Key(i)).Gap(6).Padding(10).Radius(8).
-						Border(1, t.Border).Background(t.Surface).Children(func() {
-						ui.Text(c, fmt.Sprintf("冲突 %d · 第 %d 行", i+1, b.Start+1)).Bold()
-						excerpt(c, "左侧", b.Left)
-						excerpt(c, "右侧", b.Right)
-						ui.Row(c).Gap(4).Wrap().Children(func() {
-							iconButton(c, icons.ArrowLeft, "用左侧", "用左侧").OnClick(func() { s.resolve(i, merge3.TakeLeft) })
-							iconButton(c, icons.ArrowRight, "用右侧", "用右侧").OnClick(func() { s.resolve(i, merge3.TakeRight) })
-							iconButton(c, icons.Combine, "左+右", "左+右：先左后右").OnClick(func() { s.resolve(i, merge3.LeftThenRight) })
-							iconButton(c, icons.Combine, "右+左", "右+左：先右后左").OnClick(func() { s.resolve(i, merge3.RightThenLeft) })
-							if b.HasBase {
-								iconButton(c, icons.History, "用基准", "用基准").OnClick(func() { s.resolve(i, merge3.TakeBase) })
-							}
-						})
-					})
+		ui.Show(func() bool { return s.basePath.Get() == "" && (s.leftPath.Get() != "" || s.rightPath.Get() != "") }, func() {
+			banner("没有选择基准文件：两边所有不同之处都会作为冲突。", style.Palette.Warning, "", nil)
+		})
+		ui.Show(func() bool { return s.err.Get() != "" }, func() {
+			banner(s.err.Get(), style.Palette.Danger, "", nil)
+		})
+		ui.Dynamic(func() {
+			s.loadGen.Get()
+			leftDiff, rightDiff, out := s.leftDiff, s.rightDiff, s.out
+
+			t := ui.Current().Theme()
+			bufVersion := ui.NewSignal(out.Buffer.Version())
+			ui.OnFrame(func(f ui.Frame) bool {
+				v := out.Buffer.Version()
+				if v != bufVersion.Peek() {
+					bufVersion.Set(v)
 				}
+				return true
+			})
+			ui.Watch(bufVersion.Get, func(v, prev uint64) {
+				s.refreshBlocks(t)
+			})
+
+			ui.SplitVertical(s.topHeight, func() {
+				ui.SplitPercent(s.topSplit, func() {
+					diffPane("基准 → 左侧", leftDiff)
+				}, func() {
+					diffPane("基准 → 右侧", rightDiff)
+				}).Style(style.Width(style.Fill), style.Height(style.Fill))
+			}, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.Height(style.Fill)).Children(func() {
+						ui.Text("合并结果（可直接编辑，Cmd/Ctrl+F 查找）").Style(style.FontWeight(style.Bold), style.Padding(6, 8))
+						editor.View(out).Style(style.Grow(1))
+					})
+					s.conflictPanel()
+				})
+			}).Style(style.Grow(1))
+		})
+	})
+}
+
+func diffPane(title string, d *editor.DiffState) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		added, deleted := d.Stats()
+		ui.Row().Style(style.Gap(8), style.Padding(6, 8)).Children(func() {
+			ui.Text(title).Style(style.FontWeight(style.Bold))
+			ui.Textf("+%d  −%d", added, deleted).Style(style.TextColor(style.Palette.TextMuted))
+		})
+		editor.DiffView(d).Style(style.Grow(1))
+	})
+}
+
+func (s *mergeSession) conflictPanel() {
+	ui.Column().Style(style.Width(330), style.Height(style.Fill), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
+		ui.Dynamic(func() {
+			s.blocksGen.Get()
+			n := len(s.blocks)
+			ui.Column().Style(style.Gap(6), style.Padding(10)).Children(func() {
+				if n == 0 {
+					ui.Text("没有未解决的冲突").Style(style.FontWeight(style.Bold), style.TextColor(style.Palette.Success))
+					return
+				}
+				ui.Textf("未解决冲突 %d 处", n).Style(style.FontWeight(style.Bold), style.TextColor(style.Palette.Danger))
+				ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
+					iconTextButton(icons.ArrowLeft, "全部用左侧").OnClick(func() { s.resolveAll(merge3.TakeLeft) })
+					iconTextButton(icons.ArrowRight, "全部用右侧").OnClick(func() { s.resolveAll(merge3.TakeRight) })
+				})
+			})
+			ui.ScrollView().Style(style.Grow(1)).Children(func() {
+				ui.Column().Style(style.Gap(10), style.Padding(10)).Children(func() {
+					for i, b := range s.blocks {
+						i, b := i, b
+						ui.Column().Key(i).Style(style.Gap(6), style.Padding(10), style.Radius(8), style.BorderWidth(1),
+							style.BorderColor(style.Palette.Border), style.Background(style.Palette.Surface)).Children(func() {
+							ui.Textf("冲突 %d · 第 %d 行", i+1, b.Start+1).Style(style.FontWeight(style.Bold))
+							excerpt("左侧", b.Left)
+							excerpt("右侧", b.Right)
+							ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
+								iconButton(icons.ArrowLeft, "用左侧", "用左侧").OnClick(func() { s.resolve(i, merge3.TakeLeft) })
+								iconButton(icons.ArrowRight, "用右侧", "用右侧").OnClick(func() { s.resolve(i, merge3.TakeRight) })
+								iconButton(icons.Combine, "左+右", "左+右：先左后右").OnClick(func() { s.resolve(i, merge3.LeftThenRight) })
+								iconButton(icons.Combine, "右+左", "右+左：先右后左").OnClick(func() { s.resolve(i, merge3.RightThenLeft) })
+								if b.HasBase {
+									iconButton(icons.History, "用基准", "用基准").OnClick(func() { s.resolve(i, merge3.TakeBase) })
+								}
+							})
+						})
+					}
+				})
 			})
 		})
 	})
 }
 
-func excerpt(c *ui.Context, label string, lines []string) {
-	t := c.Theme()
+func excerpt(label string, lines []string) {
 	text := "（空）"
 	if len(lines) > 0 {
 		shown := lines
@@ -289,8 +352,8 @@ func excerpt(c *ui.Context, label string, lines []string) {
 			text += fmt.Sprintf("\n… 共 %d 行", len(lines))
 		}
 	}
-	ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, text).Font("monospace").FontSize(12).Padding(6).Radius(4).Background(t.Background)
+	ui.Column().Style(style.Gap(2)).Children(func() {
+		ui.Text(label).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+		ui.Text(text).Style(style.Font("monospace"), style.FontSize(12), style.Padding(6), style.Radius(4), style.Background(style.Palette.Background))
 	})
 }

@@ -1,18 +1,17 @@
 package main
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mycompare/internal/fileutil"
 	"mycompare/internal/store"
 )
 
-// imageExts are the formats ui.DecodeBitmap understands (plus SVG via
-// ui.ParseSVG, handled separately since it is not a bitmap).
+// imageExts are the formats ui.DecodeBitmap understands.
 var imageExts = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true,
 }
@@ -26,24 +25,29 @@ func isImagePath(p string) bool {
 // and a basic sense of how they differ.
 type imageSession struct {
 	app                 *App
-	leftPath, rightPath string
+	leftPath, rightPath *ui.Signal[string]
 
 	leftImg, rightImg   *ui.Bitmap
 	leftW, leftH        int
 	rightW, rightH      int
 	leftSize, rightSize int64
-	err                 string
-	loading             bool
+	err                 *ui.Signal[string]
+	loading             *ui.Signal[bool]
+	loadGen             *ui.Signal[int]
 	gen                 int
 
-	diffMode     bool // show a pixel-difference image instead of side by side
+	diffMode     *ui.Signal[bool] // show a pixel-difference image instead of side by side
 	diffImg      *ui.Bitmap
 	diffPercent  float64
 	sizeMismatch bool // dimensions differ: no pixel diff is computed
 }
 
 func newImageSession(a *App, left, right string) *imageSession {
-	s := &imageSession{app: a, leftPath: left, rightPath: right}
+	s := &imageSession{
+		app: a, leftPath: ui.NewSignal(left), rightPath: ui.NewSignal(right),
+		err: ui.NewSignal(""), loading: ui.NewSignal(false), loadGen: ui.NewSignal(0),
+		diffMode: ui.NewSignal(false),
+	}
 	if left != "" || right != "" {
 		s.reload()
 	}
@@ -55,18 +59,21 @@ func newImageSessionFromState(a *App, t store.TabState) *imageSession {
 }
 
 func (s *imageSession) State() store.TabState {
-	return store.TabState{Kind: "image", Left: absPath(s.leftPath), Right: absPath(s.rightPath)}
+	return store.TabState{Kind: "image", Left: absPath(s.leftPath.Peek()), Right: absPath(s.rightPath.Peek())}
 }
 
-func (s *imageSession) Title() string { return "图片 " + shortPair(s.leftPath, s.rightPath) }
-func (s *imageSession) Dirty() bool   { return false }
-func (s *imageSession) Close()        { s.gen++ }
+func (s *imageSession) Title() string {
+	return "图片 " + shortPair(s.leftPath.Peek(), s.rightPath.Peek())
+}
+func (s *imageSession) Dirty() bool { return false }
+func (s *imageSession) Close()      { s.gen++ }
 
 func (s *imageSession) reload() {
 	s.gen++
 	gen := s.gen
-	s.loading, s.err = true, ""
-	left, right := s.leftPath, s.rightPath
+	s.loading.Set(true)
+	s.err.Set("")
+	left, right := s.leftPath.Peek(), s.rightPath.Peek()
 	go func() {
 		lb, lw, lh, lsz, lerr := decodeImageFile(left)
 		rb, rw, rh, rsz, rerr := decodeImageFile(right)
@@ -74,15 +81,16 @@ func (s *imageSession) reload() {
 			if gen != s.gen {
 				return
 			}
-			s.loading = false
+			s.loading.Set(false)
 			if err := firstErr(lerr, rerr); err != nil {
-				s.err = err.Error()
+				s.err.Set(err.Error())
 				return
 			}
 			s.leftImg, s.leftW, s.leftH, s.leftSize = lb, lw, lh, lsz
 			s.rightImg, s.rightW, s.rightH, s.rightSize = rb, rw, rh, rsz
 			s.sizeMismatch = lw != rw || lh != rh
 			s.computeDiff()
+			s.loadGen.Update(func(n int) int { return n + 1 })
 		})
 	}()
 }
@@ -111,7 +119,7 @@ func (s *imageSession) computeDiff() {
 	if s.sizeMismatch || s.leftImg == nil || s.rightImg == nil {
 		return
 	}
-	img, pct, err := fileutil.PixelDiff(s.leftPath, s.rightPath)
+	img, pct, err := fileutil.PixelDiff(s.leftPath.Peek(), s.rightPath.Peek())
 	if err != nil {
 		return
 	}
@@ -120,74 +128,83 @@ func (s *imageSession) computeDiff() {
 }
 
 func (s *imageSession) swap() {
-	s.leftPath, s.rightPath = s.rightPath, s.leftPath
+	l, r := s.leftPath.Peek(), s.rightPath.Peek()
+	s.leftPath.Set(r)
+	s.rightPath.Set(l)
 	s.reload()
 }
 
-func (s *imageSession) View(c *ui.Context) {
-	t := c.Theme()
-	c.OnWindowShortcut(ui.Cmd, ui.KeyR, s.reload)
+func (s *imageSession) View() {
+	ui.Shortcut(ui.Cmd, ui.KeyR, s.reload)
 
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Gap(8).Padding(8).AlignItems(ui.Center).Children(func() {
-			pathField(c, s.app, &s.leftPath, "左侧图片", false, s.reload)
-			iconButton(c, icons.Swap, "交换左右", "交换左右").OnClick(s.swap)
-			pathField(c, s.app, &s.rightPath, "右侧图片", false, s.reload)
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Padding(8), style.Align(style.Center)).Children(func() {
+			pathField(s.app, s.leftPath, "左侧图片", false, s.reload)
+			iconButton(icons.Swap, "交换左右", "交换左右").OnClick(s.swap)
+			pathField(s.app, s.rightPath, "右侧图片", false, s.reload)
 		})
-		toolbar(c, func() {
-			if !s.sizeMismatch && s.diffImg != nil {
-				ui.Checkbox(c, &s.diffMode, "像素差异视图").Tooltip("不同的像素标红，相同的透明")
-			}
-			ui.Spacer(c)
-			switch {
-			case s.loading:
-				ui.Text(c, "加载中…").TextColor(t.TextMuted)
-			case s.sizeMismatch:
-				ui.Text(c, "尺寸不同，无法计算像素差异").TextColor(t.Warning)
-			case s.diffImg != nil:
-				ui.Text(c, fmt.Sprintf("像素差异 %.2f%%", s.diffPercent)).TextColor(t.TextMuted)
-			}
-			iconButton(c, icons.RefreshCW, "重新加载", "重新加载（Cmd/Ctrl+R）").OnClick(s.reload)
+		toolbar(func() {
+			ui.Dynamic(func() {
+				s.loadGen.Get()
+				if !s.sizeMismatch && s.diffImg != nil {
+					ui.Checkbox(s.diffMode, "像素差异视图").Tooltip("不同的像素标红，相同的透明")
+				}
+			})
+			ui.Spacer()
+			ui.Dynamic(func() {
+				s.loadGen.Get()
+				switch {
+				case s.loading.Get():
+					ui.Text("加载中…").Style(style.TextColor(style.Palette.TextMuted))
+				case s.sizeMismatch:
+					ui.Text("尺寸不同，无法计算像素差异").Style(style.TextColor(style.Palette.Warning))
+				case s.diffImg != nil:
+					ui.Textf("像素差异 %.2f%%", s.diffPercent).Style(style.TextColor(style.Palette.TextMuted))
+				}
+			})
+			iconButton(icons.RefreshCW, "重新加载", "重新加载（Cmd/Ctrl+R）").OnClick(s.reload)
 		})
-		if s.err != "" {
-			banner(c, s.err, t.Danger, "", nil)
-			return
-		}
-		if s.loading {
-			ui.Column(c).Grow(1).Center().Children(func() {
-				ui.Spinner(c)
+		ui.Show(func() bool { return s.err.Get() != "" }, func() {
+			banner(s.err.Get(), style.Palette.Danger, "", nil)
+		}, func() {
+			ui.Show(func() bool { return s.loading.Get() }, func() {
+				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Spinner()
+				})
+			}, func() {
+				ui.Dynamic(func() {
+					s.loadGen.Get()
+					if s.diffMode.Get() && s.diffImg != nil {
+						ui.Column().Style(style.Grow(1), style.Padding(12), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+							ui.Image(s.diffImg).Fit(ui.Contain).Style(style.MaxWidth(style.Percent(100)), style.MaxHeight(style.Percent(100)))
+						})
+						return
+					}
+					ui.Row().Style(style.Grow(1), style.Gap(1)).Children(func() {
+						s.pane("左侧", s.leftImg, s.leftW, s.leftH, s.leftSize, s.leftPath.Peek())
+						ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(style.Palette.Border))
+						s.pane("右侧", s.rightImg, s.rightW, s.rightH, s.rightSize, s.rightPath.Peek())
+					})
+				})
 			})
-			return
-		}
-		if s.diffMode && s.diffImg != nil {
-			ui.Column(c).Grow(1).Padding(12).Center().Children(func() {
-				ui.Image(c, s.diffImg).Fit(ui.Contain).MaxWidthPercent(100).MaxHeightPercent(100)
-			})
-			return
-		}
-		ui.Row(c).Grow(1).Gap(1).Children(func() {
-			s.pane(c, "左侧", s.leftImg, s.leftW, s.leftH, s.leftSize, s.leftPath)
-			ui.Box(c).Width(1).FillHeight().Background(t.Border)
-			s.pane(c, "右侧", s.rightImg, s.rightW, s.rightH, s.rightSize, s.rightPath)
 		})
 	})
 }
 
-func (s *imageSession) pane(c *ui.Context, label string, img *ui.Bitmap, w, h int, size int64, path string) {
-	t := c.Theme()
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Row(c).Gap(10).PaddingX(10).PaddingY(6).Children(func() {
-			ui.Text(c, label).Bold()
+func (s *imageSession) pane(label string, img *ui.Bitmap, w, h int, size int64, path string) {
+	ui.Column().Style(style.Grow(1)).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Padding(6, 10, 6, 10)).Children(func() {
+			ui.Text(label).Style(style.FontWeight(style.Bold))
 			if path != "" {
-				ui.Text(c, fmt.Sprintf("%d×%d · %s", w, h, fileutil.HumanSize(size))).TextColor(t.TextMuted).SingleLine()
+				ui.Textf("%d×%d · %s", w, h, fileutil.HumanSize(size)).Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 			}
 		})
-		ui.Column(c).Grow(1).Padding(12).Center().Children(func() {
+		ui.Column().Style(style.Grow(1), style.Padding(12), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			if img == nil {
-				ui.Text(c, "（无文件）").TextColor(t.TextMuted)
+				ui.Text("（无文件）").Style(style.TextColor(style.Palette.TextMuted))
 				return
 			}
-			ui.Image(c, img).Fit(ui.Contain).MaxWidthPercent(100).MaxHeightPercent(100)
+			ui.Image(img).Fit(ui.Contain).Style(style.MaxWidth(style.Percent(100)), style.MaxHeight(style.Percent(100)))
 		})
 	})
 }

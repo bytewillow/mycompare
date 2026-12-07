@@ -16,7 +16,7 @@ import (
 // persist, so there is nothing to skip restoring), a store with the
 // setting on (the default) or off, and the env var overriding either.
 func TestRestoreOnStartupRespectsSettingAndEnv(t *testing.T) {
-	a := &App{}
+	a := newApp(false)
 	if !a.restoreOnStartup() {
 		t.Error("with no store at all, restoreOnStartup must be true (restoreSession is itself a no-op then)")
 	}
@@ -54,16 +54,17 @@ func TestPersistLogsAndToastsOnSaveFailure(t *testing.T) {
 	// directory is the plain file above, not a directory.
 	s := store.Open(filepath.Join(blocker, "sub"))
 
-	a := &App{store: s}
-	a.persist() // a.win is nil here: must not panic, and must not toast.
-	if len(a.toasts) != 0 {
-		t.Errorf("no window yet (the OnBeforeQuit shape): got toasts %v, want none", a.toasts)
+	a := newApp(false)
+	a.store = s
+	a.persist() // a.win is nil, and a.ctx is nil (no view ran): must not panic, and must queue no toast.
+	if len(a.pendingToasts) != 0 {
+		t.Errorf("no window yet (the OnBeforeQuit shape): got toasts %v, want none", a.pendingToasts)
 	}
 
 	a.win = new(mygo.Window)
 	a.persist()
-	if len(a.toasts) == 0 {
-		t.Fatal("a save failure with a window present must toast about it")
+	if len(a.pendingToasts) == 0 {
+		t.Fatal("a save failure with a window present (but no ctx, as in this test) must still queue a toast")
 	}
 }
 
@@ -74,9 +75,10 @@ func TestPersistLogsAndToastsOnSaveFailure(t *testing.T) {
 // otherwise) would lose the preference.
 func TestStartupSettingCheckboxTogglesAndPersists(t *testing.T) {
 	dir := t.TempDir()
-	a := &App{store: store.Open(dir), tab: 0}
+	a := newApp(false)
+	a.store = store.Open(dir)
 
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { a.view() }, 1200, 800)
 	tt.Frame()
 
 	if a.store.Data.NoRestore {

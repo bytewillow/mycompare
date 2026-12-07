@@ -11,16 +11,16 @@ import (
 // fakeSession is a minimal session for driving the tab strip headlessly
 // without pulling in a real text/folder session's file I/O.
 type fakeSession struct {
-	title   string
-	dirty   bool
-	closed  bool
+	title  string
+	dirty  bool
+	closed bool
 }
 
-func (f *fakeSession) Title() string          { return f.title }
-func (f *fakeSession) View(c *ui.Context)     { ui.Text(c, f.title) }
-func (f *fakeSession) Dirty() bool            { return f.dirty }
-func (f *fakeSession) Close()                 { f.closed = true }
-func (f *fakeSession) State() store.TabState  { return store.TabState{} }
+func (f *fakeSession) Title() string         { return f.title }
+func (f *fakeSession) View()                 { ui.Text(f.title) }
+func (f *fakeSession) Dirty() bool           { return f.dirty }
+func (f *fakeSession) Close()                { f.closed = true }
+func (f *fakeSession) State() store.TabState { return store.TabState{} }
 
 // TestTabCloseButtonClosesOnlyThatTab drives the real tab strip headlessly
 // and clicks the close icon of the middle tab: the click must close that
@@ -29,17 +29,18 @@ func (f *fakeSession) State() store.TabState  { return store.TabState{} }
 // user asked for ("close button on every tab") and the risk flagged while
 // building it (a nested click wrongly also firing the tab-select button).
 func TestTabCloseButtonClosesOnlyThatTab(t *testing.T) {
-	a := &App{tab: 1}
+	a := newApp(false)
+	a.tab.Set(1)
 	s1 := &fakeSession{title: "Alpha"}
 	s2 := &fakeSession{title: "Bravo"}
 	s3 := &fakeSession{title: "Charlie"}
-	a.sessions = []session{s1, s2, s3}
+	a.sessions.Set([]session{s1, s2, s3})
 
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { a.view() }, 1200, 800)
 	tt.Frame()
 
-	if a.tab != 1 {
-		t.Fatalf("tab = %d before any click, want 1 (Alpha selected)", a.tab)
+	if a.tab.Peek() != 1 {
+		t.Fatalf("tab = %d before any click, want 1 (Alpha selected)", a.tab.Peek())
 	}
 
 	// Find the close icon that is specifically beside "Bravo" (the
@@ -67,7 +68,7 @@ func TestTabCloseButtonClosesOnlyThatTab(t *testing.T) {
 	// Click exactly that icon while a different tab (Alpha) is
 	// selected: closing Bravo must not first switch to it, and must
 	// not touch Alpha or Charlie.
-	tt.ClickAt(closeX, closeY)
+	tt.ClickAt(ui.Point{X: closeX, Y: closeY})
 	tt.Frame()
 
 	if s1.closed {
@@ -79,11 +80,11 @@ func TestTabCloseButtonClosesOnlyThatTab(t *testing.T) {
 	if !s2.closed {
 		t.Fatalf("clicking Bravo's close icon must close Bravo")
 	}
-	if a.tab != 1 {
-		t.Fatalf("tab = %d after closing Bravo while Alpha was selected, want to stay on Alpha (1)", a.tab)
+	if a.tab.Peek() != 1 {
+		t.Fatalf("tab = %d after closing Bravo while Alpha was selected, want to stay on Alpha (1)", a.tab.Peek())
 	}
-	if len(a.sessions) != 2 {
-		t.Fatalf("expected 2 sessions left, got %d", len(a.sessions))
+	if len(a.sessions.Peek()) != 2 {
+		t.Fatalf("expected 2 sessions left, got %d", len(a.sessions.Peek()))
 	}
 }
 
@@ -91,12 +92,12 @@ func TestTabCloseButtonClosesOnlyThatTab(t *testing.T) {
 // switches tabs normally (the close icon living beside it, not inside
 // it, must not have broken ordinary tab switching).
 func TestTabStripSelectsOnLabelClick(t *testing.T) {
-	a := &App{tab: 0}
+	a := newApp(false)
 	s1 := &fakeSession{title: "Alpha"}
 	s2 := &fakeSession{title: "Bravo"}
-	a.sessions = []session{s1, s2}
+	a.sessions.Set([]session{s1, s2})
 
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { a.view() }, 1200, 800)
 	tt.Frame()
 
 	if err := tt.Click("Bravo"); err != nil {
@@ -104,8 +105,8 @@ func TestTabStripSelectsOnLabelClick(t *testing.T) {
 	}
 	tt.Frame()
 
-	if a.tab != 2 {
-		t.Fatalf("tab = %d after clicking Bravo's label, want 2", a.tab)
+	if a.tab.Peek() != 2 {
+		t.Fatalf("tab = %d after clicking Bravo's label, want 2", a.tab.Peek())
 	}
 	if s1.closed || s2.closed {
 		t.Fatalf("clicking a tab label must not close any session")
